@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { createFirmwareModel, loadFirmwareModel, type FirmwareModelAsset } from './firmware-model';
 import { createFirmwareCamera, type FirmwareCameraData } from './firmware-camera';
 import type { StockModelBackground } from '../os/stock-model-background';
-import { assetUrl } from '../os/asset-url.ts';
 
 type SourceCamera={Name:string;ViewType:string;ProjectionType:string;TransformTranslation:{X:number;Y:number;Z:number};TransformRotation:{X:number;Y:number;Z:number};TransformScale:{X:number;Y:number;Z:number};View:{Target:{X:number;Y:number;Z:number};Twist:number};Projection:{FOVY:number;AspectRatio:number;ZNear:number;ZFar:number}};
-export const SOUND_ROOM_MODEL=assetUrl('/os/firmware/10.7.0-32E/models/sound-room/model.json');
-export const SOUND_SPAN_MODEL=assetUrl('/os/firmware/10.7.0-32E/models/sound-span/model.json');
+export const SOUND_ROOM_MODEL='/os/firmware/10.7.0-32E/models/sound-room/model.json';
+export const SOUND_SPAN_MODEL='/os/firmware/10.7.0-32E/models/sound-span/model.json';
 /** The source uses camera index 0. Stereo offsets are omitted for the mono LCD. */
 export function soundRoomCamera(asset:FirmwareModelAsset){
   const data=asset.data as FirmwareModelAsset['data']&{cameras?:SourceCamera[]};

@@ -19,7 +19,7 @@ export type MenuAudioEnvironment = {
  * The worker owns synthesis; HOME updates own the provisional native fade clock. */
 type WebAudioGlobal = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
 
-export function createMenuAudio(manifestUrl = assetUrl('/os/firmware/10.7.0-32E/audio/audio.json'), environment: MenuAudioEnvironment = {}) {
+export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/audio.json', environment: MenuAudioEnvironment = {}) {
   const fetchAsset = environment.fetch ?? globalThis.fetch;
   let context: AudioContext | undefined, master: GainNode | undefined, disposed = false;
   // Constructed ahead of the first gesture by prepare(); adopted only by unlock().
@@ -43,7 +43,7 @@ export function createMenuAudio(manifestUrl = assetUrl('/os/firmware/10.7.0-32E/
   const pending = new Map<string, Promise<AudioBuffer | undefined>>();
   const bytes = new Map<string, Promise<ArrayBuffer>>();
   const base = new URL(manifestUrl, typeof location === 'undefined' ? 'http://localhost/' : location.href);
-  const pack = fetchAsset(base, { signal: abort.signal }).then(async response => {
+  const pack = fetchAsset(assetUrl(base), { signal: abort.signal }).then(async response => {
     if (!response.ok) throw new Error(`Audio pack HTTP ${response.status}`);
     const value = await response.json() as AudioPack;
     if (value.schema !== 1 || !value.cues || typeof value.cues !== 'object') throw new Error('Invalid native audio pack');
@@ -59,7 +59,7 @@ export function createMenuAudio(manifestUrl = assetUrl('/os/firmware/10.7.0-32E/
   }).catch(error => { if (!disposed) failure = String(error); return undefined; });
 
   function fetchBytes(name: string, cue: AudioCue) {
-    if (!bytes.has(name)) bytes.set(name, fetchAsset(new URL(cue.url, base), { signal: abort.signal }).then(response => {
+    if (!bytes.has(name)) bytes.set(name, fetchAsset(assetUrl(new URL(cue.url, base)), { signal: abort.signal }).then(response => {
       if (!response.ok) throw new Error(`Native audio ${name}: HTTP ${response.status}`);
       return response.arrayBuffer();
     }));

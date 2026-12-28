@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import nextConfig, { assetTreeVersion } from '../../next.config.ts';
+import nextConfig, { assetFolderVersions } from '../../next.config.ts';
 
 // next.config.ts serves these folders' `<sha256>.png` files as immutable: a
 // browser keeps them for a year without asking again. That is only safe while
@@ -34,9 +34,8 @@ test('immutable firmware textures are named by the SHA-256 of their bytes', () =
   assert.ok(checked > 1000, `expected the firmware texture set, found ${checked} content-named files`);
 });
 
-const immutableSources = async (phase: string) => (await nextConfig(phase).headers!())
-  .filter(rule => rule.headers.some(header => header.key === 'Cache-Control' && header.value.includes('immutable')))
-  .map(rule => rule.source);
+const immutableRules = async (phase: string) => (await nextConfig(phase).headers!())
+  .filter(rule => rule.headers.some(header => header.key === 'Cache-Control' && header.value.includes('immutable')));
 
 test('next.config.ts marks only content-named firmware textures immutable', async () => {
   const rules = await nextConfig('phase-production-build').headers!();
@@ -48,65 +47,87 @@ test('next.config.ts marks only content-named firmware textures immutable', asyn
   ]);
 });
 
-// Every other file in public/os and public/portfolio is served immutable only
-// under /v/<version>/, where <version> hashes the whole tree as it is built.
-test('versioned asset prefixes name the hash of the tree they serve', async () => {
-  const os = assetTreeVersion('os', publicRoot), portfolio = assetTreeVersion('portfolio', publicRoot);
-  assert.match(os, /^[0-9a-f]{16}$/);
+// Every other file in public/os and public/portfolio is immutable only when
+// requested with ?v=<its folder's version in this build>; see src/os/asset-url.ts.
+test('versioned requests name the content of each folder in this build', async () => {
+  const versions = assetFolderVersions(publicRoot);
+  assert.ok(Object.keys(versions).length > 50, 'expected one version per asset folder');
+  for (const [folder, version] of Object.entries(versions)) {
+    assert.match(folder, /^(os|portfolio)(\/|$)/);
+    assert.match(version, /^[0-9a-f]{12}$/);
+  }
   const config = nextConfig('phase-production-build');
-  assert.deepEqual(config.env, { ASSET_VERSION_OS: os, ASSET_VERSION_PORTFOLIO: portfolio });
-  const sources = await immutableSources('phase-production-build');
-  assert.deepEqual(sources.filter(source => source.startsWith('/v/')), [`/v/${os}/os/:path*`, `/v/${portfolio}/portfolio/:path*`]);
-  const rewrites = await config.rewrites!();
-  assert.deepEqual(Array.isArray(rewrites) ? rewrites.map(rule => [rule.source, rule.destination]) : rewrites, [
-    ['/v/:version([0-9a-f]{16})/os/:path*', '/os/:path*'],
-    ['/v/:version([0-9a-f]{16})/portfolio/:path*', '/portfolio/:path*'],
-  ]);
+  assert.deepEqual(JSON.parse((config.env as Record<string, string>).ASSET_VERSIONS), versions);
+  const versioned = (await immutableRules('phase-production-build')).filter(rule => rule.has);
+  assert.equal(versioned.length, 1);
+  assert.equal(versioned[0].source, '/:tree(os|portfolio)/:path*');
+  assert.deepEqual(versioned[0].has, [{ type: 'query', key: 'v', value: `(?:${[...new Set(Object.values(versions))].sort().join('|')})` }]);
+  assert.equal(config.rewrites, undefined, 'files stay at their own path; no rewrite');
 });
 
-test('next dev keeps plain, revalidated asset URLs', async () => {
+test('only a current version selects the immutable policy', async () => {
+  const [rule] = (await immutableRules('phase-production-build')).filter(rule => rule.has);
+  const matches = (value: string) => new RegExp(`^${rule.has![0].value}$`).test(value);
+  const current = Object.values(assetFolderVersions(publicRoot));
+  assert.ok(current.every(matches));
+  assert.ok(!matches('000000000000') && !matches(`${current[0]}0`) && !matches(`x${current[0]}`) && !matches(''));
+});
+
+test('next dev keeps plain, revalidated requests', async () => {
   const config = nextConfig('phase-development-server');
   assert.deepEqual(config.env, {});
-  assert.deepEqual((await immutableSources('phase-development-server')).filter(source => source.startsWith('/v/')), []);
+  assert.deepEqual((await immutableRules('phase-development-server')).filter(rule => rule.has), []);
 });
 
-test('changing one byte, adding or renaming a file changes the tree version', () => {
+test('one changed byte or added file changes only its own folder version', () => {
   const root = mkdtempSync(join(tmpdir(), 'asset-version-'));
   try {
     cpSync(join(publicRoot, 'portfolio'), join(root, 'portfolio'), { recursive: true });
-    const before = assetTreeVersion('portfolio', root);
-    assert.equal(assetTreeVersion('portfolio', root), before);
-    const file = join(root, 'portfolio/hackuk.png'), bytes = readFileSync(file);
+    cpSync(join(publicRoot, 'os'), join(root, 'os'), { recursive: true, filter: source => !/firmware/.test(relative(join(publicRoot, 'os'), source)) });
+    const before = assetFolderVersions(root);
+    const file = join(root, 'portfolio/hack-ldn-2025/atlas.png'), bytes = readFileSync(file);
     bytes[bytes.length - 1] ^= 1; writeFileSync(file, bytes);
-    const changed = assetTreeVersion('portfolio', root);
-    assert.notEqual(changed, before);
-    writeFileSync(join(root, 'portfolio/new.txt'), '');
-    assert.notEqual(assetTreeVersion('portfolio', root), changed);
+    const changed = assetFolderVersions(root);
+    assert.deepEqual(Object.keys(changed).filter(folder => changed[folder] !== before[folder]), ['portfolio/hack-ldn-2025']);
+    writeFileSync(join(root, 'os/new.txt'), '');
+    const added = assetFolderVersions(root);
+    assert.deepEqual(Object.keys(added).filter(folder => added[folder] !== changed[folder]), ['os']);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('assetUrl prefixes only os and portfolio paths, and only with a version', async () => {
+test('assetUrl appends the folder version, and nothing else changes', async () => {
   const plain = await import('../os/asset-url.ts');
+  const manifest = new URL('http://localhost/os/firmware/10.7.0-32E/manifest.json');
   assert.equal(plain.assetUrl('/os/firmware/10.7.0-32E/manifest.json'), '/os/firmware/10.7.0-32E/manifest.json');
-  process.env.ASSET_VERSION_OS = '0123456789abcdef'; process.env.ASSET_VERSION_PORTFOLIO = 'fedcba9876543210';
+  assert.equal(plain.assetUrl(manifest), manifest, 'unversioned input is returned as is');
+  process.env.ASSET_VERSIONS = JSON.stringify({ 'os/firmware/10.7.0-32E': 'aaaaaaaaaaaa', 'os/firmware/10.7.0-32E/packs/home': 'bbbbbbbbbbbb', portfolio: 'cccccccccccc' });
   try {
     const specifier = '../os/asset-url.ts?versioned';
-    const versioned = await import(specifier) as typeof import('../os/asset-url.ts');
-    assert.equal(versioned.assetUrl('/os/firmware/10.7.0-32E/manifest.json'), '/v/0123456789abcdef/os/firmware/10.7.0-32E/manifest.json');
-    assert.equal(versioned.assetUrl('/portfolio/hackuk.png'), '/v/fedcba9876543210/portfolio/hackuk.png');
-    assert.equal(versioned.assetUrl('/models/candidates/x.glb'), '/models/candidates/x.glb');
-    assert.equal(new URL('packs/home/hud.json', new URL(versioned.assetUrl('/os/firmware/10.7.0-32E/manifest.json'), 'http://h/')).pathname, '/v/0123456789abcdef/os/firmware/10.7.0-32E/packs/home/hud.json');
-  } finally { delete process.env.ASSET_VERSION_OS; delete process.env.ASSET_VERSION_PORTFOLIO; }
+    const { assetUrl } = await import(specifier) as typeof import('../os/asset-url.ts');
+    assert.equal(assetUrl('/os/firmware/10.7.0-32E/manifest.json'), '/os/firmware/10.7.0-32E/manifest.json?v=aaaaaaaaaaaa');
+    assert.equal(assetUrl(manifest), 'http://localhost/os/firmware/10.7.0-32E/manifest.json?v=aaaaaaaaaaaa');
+    // Children resolved against a manifest get their own folder's version.
+    assert.equal(assetUrl(new URL('packs/home/hud.json', manifest)), 'http://localhost/os/firmware/10.7.0-32E/packs/home/hud.json?v=bbbbbbbbbbbb');
+    const texture = new URL(`textures/${'d'.repeat(64)}.png`, manifest);
+    assert.equal(assetUrl(texture), texture, 'content-named textures stay plain and cached across deploys');
+    assert.equal(assetUrl('/portfolio/hackuk.png'), '/portfolio/hackuk.png?v=cccccccccccc');
+    for (const other of ['/portfolio/unknown/x.png', '/models/candidates/x.glb', '/api/verification/lcd-capture', 'https://example.com/os/x.png', 'blob:http://localhost/1', '/os/firmware/10.7.0-32E/manifest.json?v=x'])
+      assert.equal(assetUrl(other), other);
+  } finally { delete process.env.ASSET_VERSIONS; }
 });
 
-// A literal that skips assetUrl() still works, but is revalidated on every visit.
-test('source asset URLs under /os/ and /portfolio/ go through assetUrl()', () => {
+// A request that skips assetUrl() still works, but is revalidated on every visit.
+test('fetch, Image and FontFace requests go through assetUrl()', () => {
   const src = new URL('../', import.meta.url).pathname, misses: string[] = [];
+  const allowed = /\/api\/verification|src=''|src=objectUrl|\.src=next\.src|fetchAsset = |fetch\?: typeof fetch/;
   for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
-    if (!/\.tsx?$/.test(file) || /\.test\.ts$/.test(file) || file.endsWith('asset-url.ts')) continue;
+    if (!/\.tsx?$/.test(file) || /\.test\.ts$/.test(file) || file.endsWith('asset-url.ts') || file.endsWith('dsp.ts')) continue;
     readFileSync(join(src, file), 'utf8').split('\n').forEach((line, index) => {
-      for (const match of line.matchAll(/['"`(]\/(os|portfolio)\//g)) if (!line.slice(0, match.index).includes('assetUrl(')) misses.push(`${relative(src, join(src, file))}:${index + 1}`);
+      for (const match of line.matchAll(/\b(?:fetch|fetchAsset)\(|\.src ?= ?|new FontFace\([^,]+, ?/g)) {
+        const rest = line.slice(match.index! + match[0].length);
+        if (!/^`?(?:url\(\$\{)?assetUrl\(/.test(rest) && !allowed.test(line.slice(match.index!, match.index! + 60))) misses.push(`${file}:${index + 1}: ${line.slice(match.index!, match.index! + 50)}`);
+      }
     });
   }
-  assert.deepEqual(misses, [], 'wrap these public asset URLs in assetUrl() from src/os/asset-url.ts so returning visitors reuse them');
+  assert.deepEqual(misses, [], 'wrap these requests in assetUrl() from src/os/asset-url.ts so returning visitors reuse them');
 });

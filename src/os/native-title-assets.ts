@@ -2,6 +2,7 @@ import { loadBitmapFont, type BitmapFont } from './bitmap-font';
 import { nativeTextureSamplePixels, type NativePack, type NativePixels, type NativePane } from './native-layout';
 import { decodeNativePng } from './native-png';
 import { NativeLayoutRenderer } from './native-renderer';
+import { assetUrl } from './asset-url.ts';
 
 /** URLs are identities from titles[titleId].packs, relative to the manifest. */
 export type NativeTitlePackRequest = {
@@ -89,7 +90,7 @@ export async function loadNativeTitleAssets(
     const url = (value: string) => new URL(value, base).href;
     const json = async (href: string): Promise<unknown> => {
       pending.throwIfAborted();
-      const response = await fetch(href, { signal: pending });
+      const response = await fetch(assetUrl(href), { signal: pending });
       if (!response.ok) throw new Error(`Native title JSON HTTP ${response.status}: ${href}`);
       const value: unknown = await response.json(); pending.throwIfAborted(); return value;
     };
@@ -200,7 +201,7 @@ export async function loadNativeTitleAssets(
       let bytes = decoded.get(href);
       if (!bytes) {
         bytes = (async () => {
-          const response = await fetch(href, { signal: pending });
+          const response = await fetch(assetUrl(href), { signal: pending });
           if (!response.ok) throw new Error(`Native title texture HTTP ${response.status}: ${href}`);
           const pixels = await decodeNativePng(new Uint8Array(await response.arrayBuffer()), textureRecords.get(href)!, pending);
           pending.throwIfAborted(); return pixels;

@@ -39,12 +39,12 @@ const homeSettingsLayouts=['PtDlgBg_U_00','PtDlgBg_D_00','PtDlgCnt_CTR','PtBtnL_
 const homeLayoutManagerLayouts=['MyMenuBtmBtn_D_00','MyMenuBtn_D_00','MyMenuCsr_00','MyMenuDlg_00','MyMenuDlg_01','MyMenuRandom','MyMenu_D_00','MyMenu_U_00'];
 const homeLayouts={common:['CmnFadeNinLogo_U_00','CmnFadeNinLogo_D_00','CmnFade_U_00','CmnFade_D_00'],sleep:['Slp_U_00','Slp_D_00'],hud:['HudMenu_00'],banner:['BnrDsTitle_00'],petit:homeSettingsLayouts,launcher:['LncPlt_00','LncBase_D_01','LncBase_U_00','LncPauseFade_D_00','LncBlln_00','LncCsr_00','LncCsrEfct_00','LncCsrEfct_01','LncBtmBtn_02','LncFolder_00','LncFolderCapture_00','LncIconFolder_00','LncIconFolderText_00','LncIconDist_01','LncIconSetSrc_00','LncArw_00','LncIconPickUp_00','LncIconFolderPickUp_00','LncIconPickUpBlank_00','LncIconFolderInT_00','LncIconFolderInB_00']};
 
-export async function loadFirmwarePresentationAssets(manifestUrl=assetUrl('/os/firmware/10.7.0-32E/manifest.json'),signal?:AbortSignal):Promise<FirmwarePresentationAssets>{
+export async function loadFirmwarePresentationAssets(manifestUrl='/os/firmware/10.7.0-32E/manifest.json',signal?:AbortSignal):Promise<FirmwarePresentationAssets>{
  const base=new URL(manifestUrl,window.location.href),controller=new AbortController();
  const abort=()=>controller.abort(signal?.reason);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  const fonts:BitmapFont[]=[];
  try{
-  const json=async <T>(url:string):Promise<T>=>{const response=await fetch(new URL(url,base),{signal:controller.signal});if(!response.ok)throw new Error(`Firmware asset HTTP ${response.status}: ${url}`);return response.json();};
+  const json=async <T>(url:string):Promise<T>=>{const response=await fetch(assetUrl(new URL(url,base)),{signal:controller.signal});if(!response.ok)throw new Error(`Firmware asset HTTP ${response.status}: ${url}`);return response.json();};
   const manifest=await json<Manifest>(base.href);
   if(manifest.schema!==1||manifest.firmware!=='10.7.0-32E'||!manifest.fonts||!manifest.home)throw new Error('Unsupported firmware presentation manifest');
   const settingsBalloonText=selectHomeSettingsBalloonText(manifest);
@@ -61,13 +61,13 @@ export async function loadFirmwarePresentationAssets(manifestUrl=assetUrl('/os/f
   await Promise.all(Object.entries(manifest.titles??{}).map(async ([titleId,title])=>{
    if(!/^[a-f0-9]{16}$/i.test(titleId)||!title.icon||!/^icons\/[a-z0-9-]+\.png$/.test(title.icon))return;
    try{
-    const response=await fetch(new URL(title.icon,base),{signal:controller.signal});
+    const response=await fetch(assetUrl(new URL(title.icon,base)),{signal:controller.signal});
     if(!response.ok)throw new Error(`Firmware icon HTTP ${response.status}: ${title.icon}`);
     const pixels=await decodeNativePng(new Uint8Array(await response.arrayBuffer()),{width:48,height:48},controller.signal);
     titleIconPixels.set(titleId.toLowerCase(),pixels);
    }catch(error){if(controller.signal.aborted)throw error;/* Other native presentation remains independently usable. */}
    if(typeof Image==='undefined')return;
-   const icon=new Image();icon.src=new URL(title.icon,base).href;
+   const icon=new Image();icon.src=assetUrl(new URL(title.icon,base).href);
    try{await icon.decode();if(icon.naturalWidth===48&&icon.naturalHeight===48)titleIcons.set(titleId.toLowerCase(),icon);}catch{/* The remaining native presentation can still load. */}
   }));
   const font=async (url:string)=>{const result=await loadBitmapFont(new URL(url,base).href,controller.signal);fonts.push(result);return result;};
@@ -88,7 +88,7 @@ export async function loadFirmwarePresentationAssets(manifestUrl=assetUrl('/os/f
    await Promise.all([...needed].map(async key=>{
     const record=pack.textures[key];if(!record)throw new Error(`Missing texture record ${name}/${key}`);
     const decodeKey=`${record.picaFormat??'rgba'}:${record.url}`;let pending=decoded.get(decodeKey);
-    if(!pending){pending=(async()=>{const response=await fetch(new URL(record.url,base),{signal:controller.signal});
+    if(!pending){pending=(async()=>{const response=await fetch(assetUrl(new URL(record.url,base)),{signal:controller.signal});
      if(!response.ok)throw new Error(`Firmware texture HTTP ${response.status}: ${key}`);
      return nativeTextureSamplePixels(await decodeNativePng(new Uint8Array(await response.arrayBuffer()),record,controller.signal),record.picaFormat);})();decoded.set(decodeKey,pending);}
     const pixels=await pending;if(pixels.width!==record.width||pixels.height!==record.height)throw new Error(`Texture dimensions differ: ${key}`);images.set(key,pixels);

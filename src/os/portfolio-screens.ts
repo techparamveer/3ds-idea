@@ -142,14 +142,14 @@ export function createPortfolioGraphics(options:{soundRoom?:StockModelBackground
  const nvidiaBanner=createNvidiaBanner();
  const hackLdnBanner=createHackLdnBanner();
  // Large atlases that load on first draw, so they stay out of `ready` below.
- const oxHackBanner=createOxHackBanner({url:assetUrl('/portfolio/oxhack-compact/atlas.png'),frameWidth:208,frameHeight:172,introFrames:104,idleFrames:96,x:96,y:34});
- const oxHackWordmarkBanner=createOxHackBanner({url:assetUrl('/portfolio/oxhack-wordmark/atlas.png'),frameWidth:340,frameHeight:160,introFrames:120,idleFrames:96,x:30,y:40});
+ const oxHackBanner=createOxHackBanner({url:'/portfolio/oxhack-compact/atlas.png',frameWidth:208,frameHeight:172,introFrames:104,idleFrames:96,x:96,y:34});
+ const oxHackWordmarkBanner=createOxHackBanner({url:'/portfolio/oxhack-wordmark/atlas.png',frameWidth:340,frameHeight:160,introFrames:120,idleFrames:96,x:30,y:40});
  const menuIcons=new Map<string,HTMLCanvasElement>();
  const images=new Map<string,HTMLImageElement>();
  // HOME needs the menu icons before its first paint. Entry photos appear only
  // inside an app, so they download once those are settled rather than sharing
  // bandwidth with the first-frame banner atlases.
- const load=(url:string)=>{if(images.has(url))return;const image=new Image();image.src=url;images.set(url,image);return image.decode();};
+ const load=(url:string)=>{if(images.has(url))return;const image=new Image();image.src=assetUrl(url);images.set(url,image);return image.decode();};
  const ready=Promise.allSettled([...([...new Set(apps.map(a=>a.icon))].map(load)),nvidiaBanner.ready,hackLdnBanner.ready]).then(()=>{menuIcons.clear();});
  void ready.then(()=>{for(const url of new Set(apps.flatMap(a=>a.entries.flatMap(e=>e.images??[]))))load(url)?.catch(()=>undefined);});
  function fit(c:C,url:string,x:number,y:number,w:number,h:number){const im=images.get(url);if(!im?.naturalWidth)return false;const k=Math.min(w/im.naturalWidth,h/im.naturalHeight);c.drawImage(im,x+(w-im.naturalWidth*k)/2,y+(h-im.naturalHeight*k)/2,im.naturalWidth*k,im.naturalHeight*k);return true;}

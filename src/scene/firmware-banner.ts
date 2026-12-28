@@ -9,7 +9,6 @@ import { copyNativeOverlay } from './native-overlay';
 import { paddedHomeCapture, suspendedBackgroundAsset, suspendedBackgroundPlayback } from './home-suspended-background';
 import type { SuspendedCapture } from '../os/notes-suspended-capture';
 import { HOME_TOOLBAR_BANNERS, type HomeToolbarBannerKind } from '../os/home-banner-host';
-import { assetUrl } from '../os/asset-url.ts';
 
 /** A sampled lifecycle state; painting never advances these source-frame clocks. */
 export type PrimaryBannerRenderFrame=Readonly<{
@@ -113,17 +112,17 @@ export function createFirmwareBanner(renderer: THREE.WebGLRenderer) {
       return render(ctx, scene, true);
     } catch (error) { slot.failure = String(error); return false; }
   }
-  const folderReady = loadFirmwareModel(assetUrl('/os/firmware/10.7.0-32E/models/folder/model.json')).then(asset => {
+  const folderReady = loadFirmwareModel('/os/firmware/10.7.0-32E/models/folder/model.json').then(asset => {
     if (disposed) return;
     model = createFirmwareModel(asset,{},primaryOptions);model.group.visible=false;scene.add(model.group);
   }).catch(error => { if (!disposed) failure = String(error); });
-  const defaultReady=loadFirmwareModel(assetUrl('/os/firmware/10.7.0-32E/models/banner-default/model.json')).then(asset=>{
+  const defaultReady=loadFirmwareModel('/os/firmware/10.7.0-32E/models/banner-default/model.json').then(asset=>{
     if(disposed)return;
     validateDefaultBanner(asset);
     defaultModel=createFirmwareModel(asset,{skeletal:[{name:defaultSkeletalClip,frame:0}],material:[{name:defaultMaterialClip,frame:0}]},primaryOptions);
     defaultModel.group.visible=false;scene.add(defaultModel.group);
   }).catch(error=>{if(!disposed)defaultFailure=String(error);});
-  const settingsReady=loadFirmwareModel(assetUrl('/os/firmware/10.7.0-32E/models/settings-banner/model.json')).then(asset=>{
+  const settingsReady=loadFirmwareModel('/os/firmware/10.7.0-32E/models/settings-banner/model.json').then(asset=>{
     if(disposed)return;
     const common=asset.data.models.find(value=>value.name==='COMMON');
     const clip=asset.data.skeletalAnimations.find(value=>value.Name==='COMMON');
@@ -134,19 +133,19 @@ export function createFirmwareBanner(renderer: THREE.WebGLRenderer) {
     settingsModel=createFirmwareModel(asset,{skeletal:[{name:'COMMON',frame:0}]},{...primaryOptions,nativeSphereMapping:true});
     settingsModel.group.visible=false;scene.add(settingsModel.group);
   }).catch(error=>{if(!disposed)settingsFailure=String(error);});
-  const toolbarReady=toolbarBannerSources.map(source=>loadFirmwareModel(assetUrl(`/os/firmware/10.7.0-32E/models/${source.model}/model.json`)).then(asset=>{
+  const toolbarReady=toolbarBannerSources.map(source=>loadFirmwareModel(`/os/firmware/10.7.0-32E/models/${source.model}/model.json`).then(asset=>{
     if(disposed)return;
     const native=asset.data.models[0],title=HOME_TOOLBAR_BANNERS.find(banner=>banner.kind===source.kind)!.title;
     if(asset.data.sourceSha256!==source.sha256||asset.data.models.length!==1||native.name!==source.clip||native.meshes.length!==3||asset.data.textures.length!==6||!asset.data.skeletalAnimations.some(clip=>clip.Name===source.clip&&clip.FramesCount===600)||!asset.data.materialAnimations.some(clip=>clip.Name===source.clip&&clip.FramesCount===300))throw new Error(`Incomplete native HOME ${title} banner`);
     const primary=createFirmwareModel(asset,{},primaryOptions);toolbar.get(source.kind)!.model=primary;primary.group.visible=false;scene.add(primary.group);
   }).catch(error=>{if(!disposed)toolbar.get(source.kind)!.failure=String(error);}));
-  const frameReady=loadFirmwareModel(assetUrl('/os/firmware/10.7.0-32E/models/banner-frame/model.json')).then(asset=>{
+  const frameReady=loadFirmwareModel('/os/firmware/10.7.0-32E/models/banner-frame/model.json').then(asset=>{
     if(disposed)return;
     // Native register headers preserve the global write mask despite JSON's
     // BufferMask=0. Everything else, including Never/Replace, stays authored.
     mask=createFirmwareModel(asset,{}, {drawGroup:1,runtimeStencil:{writeMask:0xff}});scene.add(mask.group);
   }).catch(error=>{if(!disposed)frameFailure=String(error);});
-  const backgroundReady=loadFirmwareModel(assetUrl('/os/firmware/10.7.0-32E/models/home-background/model.json')).then(asset=>{
+  const backgroundReady=loadFirmwareModel('/os/firmware/10.7.0-32E/models/home-background/model.json').then(asset=>{
     if(disposed)return;
     background=createFirmwareModel(asset,{skeletal:[{name:'BannerBG_SceneIn',frame:20}],material:[{name:'BannerBG_Loop'}]},{drawGroup:0});
     backgroundScene.add(background.group);
@@ -156,7 +155,7 @@ export function createFirmwareBanner(renderer: THREE.WebGLRenderer) {
       suspendedScene.add(suspendedBackground.group);
     } catch (error) { suspendedBackgroundFailure = String(error); }
   }).catch(error=>{if(!disposed)backgroundFailure=String(error);});
-  const cameraReady=loadFirmwareCamera(assetUrl('/os/firmware/10.7.0-32E/models/home-camera/camera.json')).then(value=>{if(!disposed)camera=value;}).catch(error=>{if(!disposed){failure=String(error);backgroundFailure=String(error);frameFailure=String(error);}});
+  const cameraReady=loadFirmwareCamera('/os/firmware/10.7.0-32E/models/home-camera/camera.json').then(value=>{if(!disposed)camera=value;}).catch(error=>{if(!disposed){failure=String(error);backgroundFailure=String(error);frameFailure=String(error);}});
   const ready=Promise.all([folderReady,defaultReady,settingsReady,...toolbarReady,frameReady,backgroundReady,cameraReady]);
   /** Renders `source` into the native target and runs `read` while it is
    * bound, then restores the console renderer's own state. */

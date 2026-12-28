@@ -231,7 +231,7 @@ export function createStockScreenPresentation(options:{manifestUrl?:string;onCha
   let revision=0,painted='',paintedFont:BitmapFont|undefined,complete=false;
   let preparedPair:Readonly<{owner:string;appId:string;renderer:NativeLayoutRenderer;key:string}>|undefined;
   const changed=()=>{revision++;preparedPair=undefined;notificationsPaintMeasurement=null;options.onChange?.();};
-  const session=createNativeTitleSession({manifestUrl:options.manifestUrl??assetUrl('/os/firmware/10.7.0-32E/manifest.json'),onChange:state=>{if((state.status==='ready'&&roomReady)||state.status==='error')clearDeadline();changed();}});
+  const session=createNativeTitleSession({manifestUrl:options.manifestUrl??'/os/firmware/10.7.0-32E/manifest.json',onChange:state=>{if((state.status==='ready'&&roomReady)||state.status==='error')clearDeadline();changed();}});
   const images=new Map<string,HTMLImageElement>(),nativeImages=new Map<string,NativePixels>();let owner:string|null=null,disposed=false;
   let identity='',failure:unknown=null,recoveryPublished=false,deadline:ReturnType<typeof setTimeout>|undefined;
   let published:NativeLayoutRenderer|undefined;
@@ -264,7 +264,7 @@ export function createStockScreenPresentation(options:{manifestUrl?:string;onCha
   function releaseImages(){for(const image of images.values()){image.onload=null;image.onerror=null;image.src='';}images.clear();nativeImages.clear();}
   function sourceImage(url:string){
     let im=images.get(url);
-    if(!im){if(images.size>=64){const first=images.keys().next().value!;const stale=images.get(first)!;stale.onload=null;stale.onerror=null;stale.src='';images.delete(first);}im=new Image();images.set(url,im);im.onload=()=>{if(!disposed)changed();};im.onerror=()=>{if(!disposed)changed();};im.src=url;}
+    if(!im){if(images.size>=64){const first=images.keys().next().value!;const stale=images.get(first)!;stale.onload=null;stale.onerror=null;stale.src='';images.delete(first);}im=new Image();images.set(url,im);im.onload=()=>{if(!disposed)changed();};im.onerror=()=>{if(!disposed)changed();};im.src=assetUrl(url);}
     return im.complete&&im.naturalWidth?im:undefined;
   }
   function image(ctx:Context,url:string,x:number,y:number,w:number,h:number,fit:MediaFit='contain'){

@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.ts';
 /** Blender-authored portfolio adaptation, independent of native firmware packs. */
 const COLUMNS = 8;
 const FPS = 30000 / 1001;
@@ -33,7 +34,7 @@ export function createOxHackBanner(spec: OxHackBannerSpec) {
     const pending = new Image();
     image = pending;
     loads++;
-    pending.src = url;
+    pending.src = assetUrl(url);
     pending.decode().then(() => {
       if (!disposed && image === pending) {
         ready = pending.naturalWidth === frameWidth * COLUMNS

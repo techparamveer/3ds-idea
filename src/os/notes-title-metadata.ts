@@ -1,5 +1,6 @@
 import { decodeNativePng } from './native-png.ts';
 import type { NativePixels } from './native-layout';
+import { assetUrl } from './asset-url.ts';
 
 type Source = { titleId: string; path: string; sha256: string; contentIndex?: number; contentId?: string };
 export type NotesMetadataSelection = Readonly<{
@@ -44,11 +45,11 @@ export async function loadNotesTitleMetadata(manifestUrl: string, titleId: strin
   signal.throwIfAborted();
   if (!supported.has(titleId)) return { status: 'unavailable', reason: 'unsupported-title' };
   const base = new URL(manifestUrl, typeof window === 'undefined' ? undefined : window.location.href);
-  const response = await fetch(base, { signal });
+  const response = await fetch(assetUrl(base), { signal });
   if (!response.ok) throw Error(`Notes metadata HTTP ${response.status}`);
   const selected = selectNotesMetadata(await response.json(), titleId); signal.throwIfAborted();
   if ('status' in selected) return selected;
-  const image = await fetch(new URL(selected.iconUrl, base), { signal });
+  const image = await fetch(assetUrl(new URL(selected.iconUrl, base)), { signal });
   if (!image.ok) throw Error(`Notes icon HTTP ${image.status}`);
   const bytes = new Uint8Array(await image.arrayBuffer()); signal.throwIfAborted();
   if (bytes.length !== selected.iconSize) throw Error('Notes icon size differs');

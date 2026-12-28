@@ -19,12 +19,14 @@ const bruteForce = (Mesh.prototype as unknown as { _computeIntersections?: Compu
 /** False when the pinned three.js no longer exposes the per-triangle loop this relies on. */
 export const raycastAccelerationSupported = typeof bruteForce === 'function';
 
-const LEAF_TRIANGLES = 8;
+// 16 keeps the retained hierarchy near 6 MB for this model (8 would be 9 MB) at
+// about 10 microseconds more per raycast.
+const LEAF_TRIANGLES = 16;
 
 export type TriangleBvh = {
   readonly triangleCount: number;
   /** Padded min/max per node: minX minY minZ maxX maxY maxZ. */
-  readonly bounds: Float64Array;
+  readonly bounds: Float32Array;
   /** Internal: left child. Leaf: first slot in `triangles`. */
   readonly first: Int32Array;
   /** Internal: -(right child) - 1. Leaf: triangle count. */
@@ -153,9 +155,11 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   let extent = 1e-12;
   for (let k = 0; k < 6 && nodes; k++) extent = Math.max(extent, Math.abs(bounds[k]));
   if (nodes) extent = Math.max(extent, bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
-  const pad = extent * 1e-6;
-  for (let k = 0; k < bounds.length; k++) { if ((k & 8191) === 8191) yield; bounds[k] += k % 6 < 3 ? -pad : pad; }
-  return { triangleCount, bounds, first: first.slice(0, nodes), second: second.slice(0, nodes), triangles,
+  // Stored as float32: |coordinate| <= extent, so rounding moves a padded
+  // bound by at most 6e-8 * extent, far less than the 1e-6 * extent pad.
+  const pad = extent * 1e-6, stored = new Float32Array(bounds.length);
+  for (let k = 0; k < bounds.length; k++) { if ((k & 8191) === 8191) yield; stored[k] = bounds[k] + (k % 6 < 3 ? -pad : pad); }
+  return { triangleCount, bounds: stored, first: first.slice(0, nodes), second: second.slice(0, nodes), triangles,
     index, indexVersion: index ? index.version : 0, position, positionVersion: version(position) };
 }
 
@@ -165,7 +169,7 @@ export function buildTriangleBvh(geometry: BufferGeometry): TriangleBvh | undefi
   for (;;) { const step = steps.next(); if (step.done) return step.value; }
 }
 
-function crossesBox(bounds: Float64Array, o: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number) {
+function crossesBox(bounds: Float32Array, o: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number) {
   // Slab test over the ray's forward half-line, written so that a zero
   // direction component (infinite inverse) never produces NaN.
   let near = 0, far = Infinity;

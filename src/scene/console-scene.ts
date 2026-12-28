@@ -41,6 +41,7 @@ import { applicationCloseAllowsInput, applicationCloseNeedsReadyScreen } from '.
 import { PACKED_MODEL_URL } from './model-delivery';
 import { createRenderSchedule } from './render-schedule';
 import { uploadModelTextures } from './texture-upload';
+import { uploadLcdDisplaysBeforeRender } from './lcd-display';
 import { healthTopLoopFrame } from '@/os/stock-health-scroll';
 import { cameraTextProbeEnabled, captureAtHealthFrame, encodeNativeLcdPair, lcdCaptureEnabled, lcdHomeHudSample, lcdDownloadPayload, lcdDownloadRequest } from './lcd-capture';
 import { mountLiveLcdRecorder } from './live-lcd-recorder';
@@ -168,6 +169,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   }
   const topScreen=addDisplay('Display_Top',layout.screens.top,topMat);
   const touchScreen=addDisplay('Display_Touch',layout.screens.bottom,bottomMat);
+  uploadLcdDisplaysBeforeRender(scene,renderer,[[topScreen,topTexture],[touchScreen,bottomTexture]]);
   const fitConsole=createConsoleFraming(model,camera);
   let surfaceDisposed=false;
   const surfaceTextures=new Set<THREE.Texture>();

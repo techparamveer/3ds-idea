@@ -66,6 +66,20 @@ export function sampleLcdSharply<M extends THREE.Material>(material:M,grid:reado
   return material;
 }
 
+/**
+ * Uploads each visible display's changed LCD texture when `scene` starts to
+ * render, before its first draw. Left to three, the upload happens when the
+ * panel is drawn, after about 70 opaque draws: texSubImage2D and
+ * generateMipmap then end and restart the render pass, and ANGLE Metal stores
+ * and reloads the full-canvas MSAA colour and depth attachments. At DPR 2 that
+ * was 3-4x the GPU time of an idle LCD frame. initTexture uploads only a
+ * texture whose version changed and records it, so the render finds it current
+ * and uploads nothing twice. Same textures and pixels; only the upload moves.
+ */
+export function uploadLcdDisplaysBeforeRender(scene:THREE.Scene,renderer:THREE.WebGLRenderer,displays:readonly (readonly [THREE.Object3D,THREE.Texture])[]){
+  scene.onBeforeRender=()=>{for(const [display,texture] of displays)if(display.visible)renderer.initTexture(texture);};
+}
+
 /** Self-lit LCD panel behind glass; the only material for the display meshes. `grid` is the native LCD size. */
 export function createLcdDisplayMaterial(texture:THREE.Texture,roughness:number,grid:readonly [number,number]):THREE.MeshPhysicalMaterial{
   return sampleLcdSharply(new THREE.MeshPhysicalMaterial({

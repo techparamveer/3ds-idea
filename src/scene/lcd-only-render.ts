@@ -81,6 +81,7 @@ export function compareLcdOnlyRender(renderer: THREE.WebGLRenderer, drawLcdOnly:
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readFramebuffer); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, packBuffer);
     return pixels;
   };
+  const started = performance.now();
   drawLcdOnly(); const lcdOnly = read();
   drawFull(); const full = read();
   let differing = 0, maxDelta = 0;
@@ -89,5 +90,5 @@ export function compareLcdOnlyRender(renderer: THREE.WebGLRenderer, drawLcdOnly:
     for (let channel = 0; channel < 4; channel++) delta = Math.max(delta, Math.abs(full[index + channel] - lcdOnly[index + channel]));
     if (delta) { differing++; if (delta > maxDelta) maxDelta = delta; }
   }
-  return { x, y, width, height, differing, maxDelta };
+  return { x, y, width, height, differing, maxDelta, ms: +(performance.now() - started).toFixed(1) };
 }

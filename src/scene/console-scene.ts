@@ -635,14 +635,14 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   // does not keep every MSAA sample and depth value turns the path off.
   // Diagnostics also compare whole frames: on request
   // (canvas.verifyLcdOnlyRender()), and every 5 s in development.
-  const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,selfTest:'pending' as 'pending'|'passed'|'failed',checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
+  const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,selfTest:'pending' as 'pending'|'passed'|'failed',selfTestResult:null as ReturnType<typeof compareLcdOnlyRender>|null,checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
   const lcdOnlyCheckWaiters:((result:ReturnType<typeof compareLcdOnlyRender>)=>void)[]=[];let lastLcdOnlyCheck=performance.now();
   function drawConsole(lcdOnly:boolean){
     if(lcdOnly&&lcdOnlyStats.selfTest!=='failed'&&lcdOnlyRender.exact()){
       const rect=lcdOnlyStats.selfTest==='pending'&&lcdOnlyStats.lcdOnly>=30?lcdOnlyRender.screenRect():null;
       if(rect){
         const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera),rect);
-        lcdOnlyStats.selfTest=result.differing?'failed':'passed';lcdOnlyStats.full++;
+        lcdOnlyStats.selfTest=result.differing?'failed':'passed';lcdOnlyStats.selfTestResult=result;lcdOnlyStats.full++;
         if(result.differing)console.warn('LCD-only redraw differs from a full render here; rendering every frame in full.',result);
         return;
       }

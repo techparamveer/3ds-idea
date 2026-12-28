@@ -12,6 +12,8 @@ export type AudioState = { home: boolean; powered: boolean; sleeping: boolean; m
 export type MenuAudioEnvironment = {
   fetch?: typeof fetch; AudioContext?: typeof AudioContext;
   createMusicTransport?: typeof createNativeMusicTransport; loadMusicPack?: typeof loadNativeMusicPack;
+  /** Page whose visibility allows the idle suspend; null disables it. Defaults to `document`. */
+  document?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> | null;
 };
 
 /** Short cues share one gesture-unlocked context with persistent native music.
@@ -25,6 +27,12 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
   let preparedContext: AudioContext | undefined;
   let lastPlayed: Sound | undefined, musicGain: GainNode | undefined;
   const queuedCues: Array<{ name: Sound; token: number }> = [];
+  // A hidden page whose audio graph cannot make a sound (no HOME music wanted or
+  // active, no cue playing or queued) suspends its context, so the audio thread
+  // stops. Hidden-tab HOME music stays audible, and sleep and mute keep
+  // synthesizing at gain 0, because their sequence position advances in real time.
+  const page = environment.document === undefined ? (typeof document === 'undefined' ? undefined : document) : environment.document ?? undefined;
+  let pageHidden = page?.visibilityState === 'hidden', idleSuspended = false;
   function audioContextConstructor() {
     return environment.AudioContext ?? globalThis.AudioContext ?? (globalThis as WebAudioGlobal).webkitAudioContext;
   }
@@ -109,10 +117,10 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
       // Stop gates synchronously and invalidates module/prepare/start completions.
       stopping = transport.stop().catch(error => {
         if (!disposed && token === musicRevision && error?.name !== 'AbortError') musicFailure = String(error);
-      });
+      }).finally(syncIdle);
     }
   }
-  function stop() { stopEffects(); stopMusic(); }
+  function stop() { stopEffects(); stopMusic(); syncIdle(); }
   function updateMusic() {
     if (disposed) return;
     musicDirty = true;
@@ -161,9 +169,23 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
             }
           }
         }
-      } finally { musicWork = false; }
+      } finally { musicWork = false; syncIdle(); }
     })();
   }
+  function audioIdle() {
+    const music = transport?.status().state;
+    return !musicEnabled() && !musicWork && active.size === 0 && queuedCues.length === 0
+      && (music === undefined || music === 'idle' || music === 'prepared' || music === 'failed' || music === 'disposed');
+  }
+  /** Suspend only a running context on a hidden, silent page; wake on show or on demand. */
+  function syncIdle() {
+    const ctx = context;
+    if (!ctx || disposed) return;
+    if (pageHidden && !idleSuspended && ctx.state === 'running' && audioIdle()) { idleSuspended = true; void ctx.suspend().catch(() => {}); }
+    else if (idleSuspended && (!pageHidden || !audioIdle())) { idleSuspended = false; void ctx.resume().catch(() => {}); }
+  }
+  function visibilityChanged() { pageHidden = page?.visibilityState === 'hidden'; syncIdle(); }
+  page?.addEventListener('visibilitychange', visibilityChanged);
   function adoptContext() {
     if (disposed || context) return;
     const Context = audioContextConstructor();
@@ -190,7 +212,7 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
       // a cold WAV, without letting a superseded cue fire after a long stall.
       if (performance.now() - requested > 2000) return;
       const source = ctx.createBufferSource(); source.buffer = buffer; source.connect(master);
-      active.add(source); source.onended = () => { active.delete(source); source.disconnect(); };
+      active.add(source); source.onended = () => { active.delete(source); source.disconnect(); syncIdle(); };
       source.start(); lastPlayed = name;
     }
     const buffer = buffers.get(name); if (buffer) start(buffer); else void load(name).then(start);
@@ -237,20 +259,20 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
     if ((!state.powered && previous.powered) || (state.sleeping && !previous.sleeping)) stopEffects();
     // Accepted sleep/mute changes gain without selecting an archive entry. The
     // browser retains synthesis; hardware DSP sleep continuity is unverified.
-    applyGain(); updateMusic();
+    applyGain(); updateMusic(); syncIdle();
   }
   function play(name: Sound, muted: boolean, _volume: number) {
     if (disposed || muted || !state.powered || state.sleeping) return;
     if (!context || !master || context.state !== 'running') {
       if (queuedCues.length >= 8) queuedCues.shift();
       queuedCues.push({ name, token: effectGeneration });
-      return;
+      syncIdle(); return;
     }
     startCue(name, effectGeneration, performance.now());
   }
   return {
     prepare, unlock, play, update, stop,
-    status() { const native = transport?.status(); return { state: context?.state ?? 'locked', decoded: buffers.size, lastPlayed, music: native?.state === 'playing', active: active.size, failure: failure ?? musicFailure, musicFailure, musicEntry, musicTransport: native }; },
-    dispose() { if (disposed) return; disposed = true; abort.abort(); fetchMusicAbort?.abort(); if (context) context.onstatechange = null; stopEffects(); transport?.dispose(); buffers.clear(); bytes.clear(); queuedCues.length = 0; musicGain?.disconnect(); master?.disconnect(); void context?.close(); void preparedContext?.close(); preparedContext = undefined; },
+    status() { const native = transport?.status(); return { state: context?.state ?? 'locked', decoded: buffers.size, lastPlayed, music: native?.state === 'playing', active: active.size, idleSuspended, failure: failure ?? musicFailure, musicFailure, musicEntry, musicTransport: native }; },
+    dispose() { if (disposed) return; disposed = true; page?.removeEventListener('visibilitychange', visibilityChanged); abort.abort(); fetchMusicAbort?.abort(); if (context) context.onstatechange = null; stopEffects(); transport?.dispose(); buffers.clear(); bytes.clear(); queuedCues.length = 0; musicGain?.disconnect(); master?.disconnect(); void context?.close(); void preparedContext?.close(); preparedContext = undefined; },
   };
 }

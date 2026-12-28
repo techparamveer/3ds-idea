@@ -19,7 +19,7 @@ const session = await CdpSession.openPage(browser.port);
 const requests = new Map();
 let phase = 'startup', readyMs = null;
 session.on('Network.responseReceived', ({ requestId, response, type }) => {
-  requests.set(requestId, { url: response.url, type, mime: response.mimeType, phase, encoding: response.headers['content-encoding'] ?? response.headers['Content-Encoding'] ?? null });
+  requests.set(requestId, { url: response.url, type, mime: response.mimeType, phase, status: response.status, cached: response.fromDiskCache || response.fromMemoryCache || false, encoding: response.headers['content-encoding'] ?? response.headers['Content-Encoding'] ?? null });
 });
 session.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
   const entry = requests.get(requestId); if (entry) entry.transfer = encodedDataLength;
@@ -75,8 +75,14 @@ for (const entry of entries) {
   const row = bucket[category(entry)] ??= { requests: 0, transferMB: 0, decodedMB: 0 };
   row.requests++; row.transferMB += entry.transfer / 1048576; row.decodedMB += (entry.decoded ?? 0) / 1048576;
 }
+// Requests that reached the server, against those the HTTP cache answered with
+// no request. CDP reports a 304 revalidation as its cached 200, so a server
+// request under 1 KiB on the wire is counted as a revalidation (approximate:
+// a tiny file downloaded in full also counts).
+const network = phase => { const rows = entries.filter(entry => entry.phase === phase), server = rows.filter(entry => !entry.cached);
+  return { fromCacheNoRequest: rows.length - server.length, serverRequests: server.length, revalidated: server.filter(entry => entry.status === 304 || entry.transfer < 1024).length }; };
 const total = phase => Object.values(summary[phase] ?? {}).reduce((sum, row) => ({ requests: sum.requests + row.requests, transferMB: sum.transferMB + row.transferMB, decodedMB: sum.decodedMB + row.decodedMB }), { requests: 0, transferMB: 0, decodedMB: 0 });
-const result = { url, profile: args.profile ?? 'desktop', throttle: args.throttle ?? null, readyMs, phases: Object.fromEntries(['startup', 'opening', 'interaction'].map(phase => [phase, { total: total(phase), byType: summary[phase] ?? {} }])),
+const result = { url, profile: args.profile ?? 'desktop', throttle: args.throttle ?? null, readyMs, phases: Object.fromEntries(['startup', 'opening', 'interaction'].map(phase => [phase, { total: total(phase), network: network(phase), byType: summary[phase] ?? {} }])),
   largest: entries.sort((a, b) => b.transfer - a.transfer).slice(0, 25).map(entry => ({ url: entry.url.replace(/^https?:\/\/[^/]+/, ''), phase: entry.phase, transferKB: Math.round(entry.transfer / 1024), decodedKB: Math.round((entry.decoded ?? 0) / 1024), encoding: entry.encoding })) };
 if (args.out) await writeFile(args.out, JSON.stringify({ ...result, requests: entries }, null, 2));
 console.log(JSON.stringify(result, null, 1));

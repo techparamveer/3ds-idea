@@ -36,13 +36,16 @@ export default function Console({modelUrl}:{modelUrl?:string}) {
     setFailed(false); setHandheld(handheld); setLidClosed(false); setMotion('pending');
     import('@/scene/console-scene').then(async ({ createConsoleScene }) => {
       if (!host.current || cancelled) return;
+      // A running scene that can no longer draw the model shows the retry fallback.
+      let broken = false;
+      const onFailure = () => { if (cancelled) return; broken = true; teardown?.(); teardown = undefined; scene.current = undefined; setFailed(true); };
       const created = await createConsoleScene(host.current, modelUrl, handheld ? {
-        handheld,
+        handheld, onFailure,
         onLid: open => setLidClosed(!open),
         // iOS may already hold this session's grant; a reading proves it.
         onMotion: status => setMotion(current => status === 'active' ? (current === 'permission' || current === 'silent' ? 'armed' : current) : current === 'armed' ? 'silent' : current),
-      } : undefined);
-      if (cancelled) { created.dispose(); return; }
+      } : { onFailure });
+      if (cancelled || broken) { created.dispose(); return; }
       teardown = created.dispose; scene.current = created;
       if (!handheld) return;
       const { access } = browserMotionSensor();

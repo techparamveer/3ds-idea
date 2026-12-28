@@ -38,3 +38,19 @@ test('a full invalidation is not lost to a later LCD-only paint', () => {
   assert.equal(schedule.plan(pose).lcdOnly, false);
   assert.equal(schedule.plan(pose).lcdOnly, false, 'planning alone does not consume an invalidation');
 });
+
+test('a pose creeping by less than epsilon redraws LCD changes in full', () => {
+  // A damped pitch still settling: no motion by the epsilon test, but the
+  // displays' depth moved, so LCD-only would keep stale texels behind it.
+  const schedule = createRenderSchedule(); schedule.presented(pose);
+  const creeping = [pose[0], pose[1], 1e-9, ...pose.slice(3)];
+  assert.deepEqual(schedule.plan(creeping), { render: false, lcdOnly: false, shadows: false });
+  schedule.invalidateLcd();
+  assert.deepEqual(schedule.plan(creeping), { render: true, lcdOnly: false, shadows: false });
+  schedule.presented(creeping);
+  schedule.invalidateLcd();
+  assert.equal(schedule.plan(creeping).lcdOnly, true, 'once a full render has drawn this exact pose');
+  schedule.presented(creeping, true);
+  schedule.invalidateLcd();
+  assert.equal(schedule.plan([pose[0], pose[1], 2e-9, ...pose.slice(3)]).lcdOnly, false, 'an LCD-only frame does not become the reference');
+});

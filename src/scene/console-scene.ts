@@ -637,6 +637,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   // (canvas.verifyLcdOnlyRender()), and every 5 s in development.
   const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,selfTest:'pending' as 'pending'|'passed'|'failed',selfTestResult:null as ReturnType<typeof compareLcdOnlyRender>|null,checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
   const lcdOnlyCheckWaiters:((result:ReturnType<typeof compareLcdOnlyRender>)=>void)[]=[];let lastLcdOnlyCheck=performance.now();
+  /** Returns whether only the displays were redrawn. */
   function drawConsole(lcdOnly:boolean){
     if(lcdOnly&&lcdOnlyStats.selfTest!=='failed'&&lcdOnlyRender.exact()){
       const rect=lcdOnlyStats.selfTest==='pending'&&lcdOnlyStats.lcdOnly>=30?lcdOnlyRender.screenRect():null;
@@ -644,19 +645,19 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
         const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera),rect);
         lcdOnlyStats.selfTest=result.differing?'failed':'passed';lcdOnlyStats.selfTestResult=result;lcdOnlyStats.full++;
         if(result.differing)console.warn('LCD-only redraw differs from a full render here; rendering every frame in full.',result);
-        return;
+        return false;
       }
       if(diagnostics&&(lcdOnlyCheckWaiters.length||process.env.NODE_ENV==='development'&&performance.now()-lastLcdOnlyCheck>5000)){
         const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera));
         lastLcdOnlyCheck=performance.now();lcdOnlyStats.checks++;lcdOnlyStats.lastCheck=result;
         if(result.differing){lcdOnlyStats.mismatches++;console.error('LCD-only frame differs from a full render: a change that is not an LCD texture did not call schedule.invalidate().',result);}
         for(const resolve of lcdOnlyCheckWaiters.splice(0))resolve(result);
-        lcdOnlyStats.full++;return;
+        lcdOnlyStats.full++;return false;
       }
-      lcdOnlyRender.draw();lcdOnlyStats.lcdOnly++;return;
+      lcdOnlyRender.draw();lcdOnlyStats.lcdOnly++;return true;
     }
     if(lcdOnly)lcdOnlyStats.notExact++;
-    renderer.render(scene,camera);lcdOnlyStats.full++;
+    renderer.render(scene,camera);lcdOnlyStats.full++;return false;
   }
   // On the canvas, which dispose removes, so nothing outlives the scene.
   if(diagnostics)Object.assign(renderer.domElement,{lcdOnlyStats,lcdOnlyBlendedMeshes:lcdOnlyRender.blended,verifyLcdOnlyRender:(timeoutMs=10000)=>new Promise((resolve,reject)=>{
@@ -689,8 +690,9 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     const sample=poseSample(),plan=schedule.plan(sample);
     if(plan.shadows)renderer.shadowMap.needsUpdate=true;
     scene.updateMatrixWorld(true);fitConsole({margin:framingMargin,bottomAnchor:frameAnchor});camera.updateProjectionMatrix();publishProjectedTargets(plan.shadows);
-    try{drawConsole(plan.lcdOnly);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
-    frame++;schedule.presented(sample);lastBootPresentedFrame=lastBootPaintFrame;
+    let lcdOnlyDrawn=false;
+    try{lcdOnlyDrawn=drawConsole(plan.lcdOnly);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
+    frame++;schedule.presented(sample,lcdOnlyDrawn);lastBootPresentedFrame=lastBootPaintFrame;
     const validPublication=!document.hidden&&state.powered&&!state.system!.sleeping&&angle>12&&topScreen.visible&&touchScreen.visible&&!renderer.getContext().isContextLost();
     if(validPublication)screens.presentPublications(state,()=>performance.now()-start);
     else{entryPublicationRepaintPending=true;screens.revokePublications();}

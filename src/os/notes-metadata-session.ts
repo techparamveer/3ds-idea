@@ -3,6 +3,7 @@ import { loadNotesTitleMetadata, type NotesMetadataResult } from './notes-title-
 import type { AppRuntime } from './app-host';
 import type { SuspendedCapture } from './notes-suspended-capture';
 import type { NativePixels } from './native-layout';
+import { assetUrl } from './asset-url.ts';
 
 type ReadyCapture = Extract<SuspendedCapture, { status: 'ready' }>;
 type Identity = { notesOwner: string; applicationOwner: string; captureGeneration: number; titleId: string };
@@ -60,7 +61,7 @@ export function createNotesMetadataSession(options: {
         if (disposed || ticket !== generation) return null;
         return descriptor!.source === 'portfolio'
           ? options.loadPortfolio!(application!.appId, signal).then(metadata => ({ status: 'ready' as const, metadata }))
-          : load(options.manifestUrl ?? '/os/firmware/10.7.0-32E/manifest.json', identity.titleId, signal);
+          : load(options.manifestUrl ?? assetUrl('/os/firmware/10.7.0-32E/manifest.json'), identity.titleId, signal);
       }).then((result: NotesMetadataResult | { status: 'ready'; metadata: NotesDisplayMetadata } | null) => {
         if (!result) return;
         if (disposed || ticket !== generation) { if (result.status === 'ready') result.metadata.dispose(); return; }

@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { createFirmwareModel, loadFirmwareModel, type FirmwareModelAsset } from './firmware-model';
 import { createFirmwareCamera } from './firmware-camera';
 import type { StockModelBackground } from '../os/stock-model-background';
+import { assetUrl } from '../os/asset-url.ts';
 
 type SourceCamera={Name:string;ViewType:string;ProjectionType:string;TransformTranslation:{X:number;Y:number;Z:number};TransformRotation:{X:number;Y:number;Z:number};TransformScale:{X:number;Y:number;Z:number};View:{Target:{X:number;Y:number;Z:number};Twist:number};Projection:{FOVY:number;AspectRatio:number;ZNear:number;ZFar:number}};
-export const CAMERA_SHOOT_MODEL='/os/firmware/10.7.0-32E/models/camera-shoot-background/model.json';
+export const CAMERA_SHOOT_MODEL=assetUrl('/os/firmware/10.7.0-32E/models/camera-shoot-background/model.json');
 /** Capture-scoped adaptation: retain source Aim/FOV/pose, fit only the lower
  * LCD's 4:3 projection. Runtime controller phases remain unbound; see evidence. */
 export function cameraShootCamera(asset:FirmwareModelAsset){

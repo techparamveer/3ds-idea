@@ -18,6 +18,7 @@ import { notesIntroSourcesFromPacks } from './notes-intro-publication';
 import { createNotesIntroSession } from './notes-intro-session';
 import { createNotesBootCoverSession, notesBootCoverSourcesFromPacks } from './notes-boot-cover';
 import type { NativePack } from './native-layout';
+import { assetUrl } from './asset-url.ts';
 type C=CanvasRenderingContext2D;
 const nativeFonts=new WeakMap<C,BitmapFont>();
 export function setPortfolioFont(ctx:C,font?:BitmapFont){if(font)nativeFonts.set(ctx,font);else nativeFonts.delete(ctx);}
@@ -141,8 +142,8 @@ export function createPortfolioGraphics(options:{soundRoom?:StockModelBackground
  const nvidiaBanner=createNvidiaBanner();
  const hackLdnBanner=createHackLdnBanner();
  // Large atlases that load on first draw, so they stay out of `ready` below.
- const oxHackBanner=createOxHackBanner({url:'/portfolio/oxhack-compact/atlas.png',frameWidth:208,frameHeight:172,introFrames:104,idleFrames:96,x:96,y:34});
- const oxHackWordmarkBanner=createOxHackBanner({url:'/portfolio/oxhack-wordmark/atlas.png',frameWidth:340,frameHeight:160,introFrames:120,idleFrames:96,x:30,y:40});
+ const oxHackBanner=createOxHackBanner({url:assetUrl('/portfolio/oxhack-compact/atlas.png'),frameWidth:208,frameHeight:172,introFrames:104,idleFrames:96,x:96,y:34});
+ const oxHackWordmarkBanner=createOxHackBanner({url:assetUrl('/portfolio/oxhack-wordmark/atlas.png'),frameWidth:340,frameHeight:160,introFrames:120,idleFrames:96,x:30,y:40});
  const menuIcons=new Map<string,HTMLCanvasElement>();
  const images=new Map<string,HTMLImageElement>();
  // HOME needs the menu icons before its first paint. Entry photos appear only

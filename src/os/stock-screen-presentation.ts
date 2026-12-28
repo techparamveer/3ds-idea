@@ -26,6 +26,7 @@ import type { FriendsFooterClosePaint } from './friends-footer-close-assets';
 import { validateNotificationsFooterFeedbackAssets } from './notifications-footer-close-assets';
 import { validateManualFooterFeedbackAssets } from './manual-footer-close-assets';
 import { immutableTextDiagnostic, textDestinationDiagnostic, type NativeTextDiagnostic } from './native-text-diagnostics';
+import { assetUrl } from './asset-url.ts';
 
 type CameraTextPair=Readonly<{owner:string;generation:number;pairId:number;stockKey:string|null;source:NativeTextDiagnostic}>;
 export type CameraTextDiagnostic=Readonly<{pair:CameraTextPair;use:'rendered'|'cached-pair';destination:Readonly<{upper:ReturnType<typeof textDestinationDiagnostic>;lower:ReturnType<typeof textDestinationDiagnostic>}>}>;
@@ -230,7 +231,7 @@ export function createStockScreenPresentation(options:{manifestUrl?:string;onCha
   let revision=0,painted='',paintedFont:BitmapFont|undefined,complete=false;
   let preparedPair:Readonly<{owner:string;appId:string;renderer:NativeLayoutRenderer;key:string}>|undefined;
   const changed=()=>{revision++;preparedPair=undefined;notificationsPaintMeasurement=null;options.onChange?.();};
-  const session=createNativeTitleSession({manifestUrl:options.manifestUrl??'/os/firmware/10.7.0-32E/manifest.json',onChange:state=>{if((state.status==='ready'&&roomReady)||state.status==='error')clearDeadline();changed();}});
+  const session=createNativeTitleSession({manifestUrl:options.manifestUrl??assetUrl('/os/firmware/10.7.0-32E/manifest.json'),onChange:state=>{if((state.status==='ready'&&roomReady)||state.status==='error')clearDeadline();changed();}});
   const images=new Map<string,HTMLImageElement>(),nativeImages=new Map<string,NativePixels>();let owner:string|null=null,disposed=false;
   let identity='',failure:unknown=null,recoveryPublished=false,deadline:ReturnType<typeof setTimeout>|undefined;
   let published:NativeLayoutRenderer|undefined;

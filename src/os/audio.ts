@@ -1,6 +1,7 @@
 import { createNativeMusicTransport } from './native-music-transport.ts';
 import { loadNativeMusicPack } from './native-music-pack.ts';
 import type { MusicEntry } from './native-home-audio/types.ts';
+import { assetUrl } from './asset-url.ts';
 
 export type Sound = 'select' | 'open' | 'open-effect' | 'back' | 'home' | 'power' | 'touch' | 'grab' | 'drop' | 'folder-open' | 'folder-close' | 'scroll-invalid' | 'toolbar-select';
 export type AudioCue = { name: string; url: string; sampleRate: number; samples: number; loopStart: number | null; loopEnd: number | null };
@@ -18,7 +19,7 @@ export type MenuAudioEnvironment = {
  * The worker owns synthesis; HOME updates own the provisional native fade clock. */
 type WebAudioGlobal = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
 
-export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/audio.json', environment: MenuAudioEnvironment = {}) {
+export function createMenuAudio(manifestUrl = assetUrl('/os/firmware/10.7.0-32E/audio/audio.json'), environment: MenuAudioEnvironment = {}) {
   const fetchAsset = environment.fetch ?? globalThis.fetch;
   let context: AudioContext | undefined, master: GainNode | undefined, disposed = false;
   // Constructed ahead of the first gesture by prepare(); adopted only by unlock().

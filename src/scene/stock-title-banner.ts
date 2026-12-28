@@ -1,4 +1,5 @@
 import { createFirmwareModel, loadFirmwareModel, type FirmwareModelAsset } from './firmware-model';
+import { assetUrl } from '../os/asset-url.ts';
 
 /** A prepared ordinary type-1 resource. It is not a native show acknowledgement. */
 export type StockTitleBannerKind = 'camera' | 'sound' | 'health' | 'eshop';
@@ -51,7 +52,7 @@ export function createStockTitleBannerResourceHost(load: typeof loadFirmwareMode
     if (!ticket.generation || !Number.isSafeInteger(ticket.requestEpoch) || ticket.requestEpoch < 0) throw new RangeError('Invalid HOME title banner ticket');
     if (same(ticket) && !failure) return;
     release(); current = { ...ticket };
-    const base = `/os/firmware/10.7.0-32E/models/${ticket.kind}-banner-`;
+    const base = assetUrl(`/os/firmware/10.7.0-32E/models/${ticket.kind}-banner-`);
     try {
       const [common, eur] = await Promise.all([load(`${base}common/model.json`), load(`${base}eur/model.json`)]);
       if (!same(ticket)) return;

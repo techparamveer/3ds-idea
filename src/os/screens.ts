@@ -49,6 +49,7 @@ import { createAppletEntryPresentation, appletEntryIdentity, appletEntryEligible
 import { createHomeFolderEntryBanner, homeFolderEntryBannerSource, homeFolderEntryHeldSource, type HomeFolderEntryBannerOwner,
  type HomeFolderEntryBannerPose, type HomeFolderEntryRootSource, type HomeFolderEntryHeldStroke, type HomeFolderEntryBannerRelease } from './home-folder-entry-banner';
 import { homeApplicationTransitionFooterReturn, homeApplicationTransitionPresentation, type HomeApplicationTransition } from './home-application-transition';
+import { assetUrl } from './asset-url.ts';
 export { loadFirmwarePresentationAssets, type FirmwarePresentationAssets } from './firmware-presentation';
 type Context = CanvasRenderingContext2D;
 type HomeEntryBannerIdentity=Readonly<{generation:string;requestEpoch:number;activationEpoch:number}>;
@@ -73,7 +74,7 @@ type ScreenPaintResult={toolbarReturnReveal?:{frame:number;stage:0|1|2;adaptatio
 const fonts = new WeakMap<Context, BitmapFont>();
 let systemFont: Promise<void> | undefined;
 function loadSystemFont() {
- return systemFont ??= new FontFace('HOME Menu','url(/os/home-menu.woff2)').load()
+ return systemFont ??= new FontFace('HOME Menu',`url(${assetUrl('/os/home-menu.woff2')})`).load()
   .then(face=>{document.fonts.add(face);}).catch(()=>undefined);
 }
 const themes: Record<Theme, { top: string; bottom: string; ink: string; tile: string }> = {
@@ -537,9 +538,9 @@ export function createScreens(options: { soundRoom?:StockModelBackground;cameraS
   if(disposed||!identity||identity.caller!==null||!appletEntryEligible(state))return false;
   revokeAppletEntryCandidate();appletPresentation.skipAccessibilityShortcut(identity);setAppletEntryCovered(null);return true;
  }
- const sprite=new Image();sprite.src='/os/home-toolbar.png';
- const themeSprite=new Image();themeSprite.src='/os/change-theme.png';
- const shopSprite=new Image();shopSprite.src='/os/theme-shop.png';
+ const sprite=new Image();sprite.src=assetUrl('/os/home-toolbar.png');
+ const themeSprite=new Image();themeSprite.src=assetUrl('/os/change-theme.png');
+ const shopSprite=new Image();shopSprite.src=assetUrl('/os/theme-shop.png');
  const fontReady=loadSystemFont();
  let firmwareAssets:FirmwarePresentationAssets|undefined,nativeHome:NativeHome|undefined,layoutManager:ReturnType<typeof createHomeLayoutManager>|undefined,disposed=false;
  let folderCapture:{identity:string;pixels:NativePixels}|undefined;

@@ -328,7 +328,11 @@ export function createScreens(options: { soundRoom?:StockModelBackground;cameraS
  const top=document.createElement('canvas');top.width=800;top.height=240;
  const bottom=document.createElement('canvas');bottom.width=320;bottom.height=240;
  const native=document.createElement('canvas');native.width=400;native.height=240;
- const output=top.getContext('2d')!,t=native.getContext('2d')!,b=bottom.getContext('2d')!;
+ // The native LCD targets are read back often (blends, projected panes). Left
+ // unset, Chromium moves such a canvas to CPU raster after repeated reads, and
+ // later draws then rasterize differently: output would depend on which
+ // screens were visited before. Pinning the attribute keeps them GPU-backed.
+ const output=top.getContext('2d')!,t=native.getContext('2d',{willReadFrequently:false})!,b=bottom.getContext('2d',{willReadFrequently:false})!;
  const graphics=createPortfolioGraphics({soundRoom:options.soundRoom,cameraShoot:options.cameraShoot,reducedMotion:()=>reduced,cameraTextProbe:options.cameraTextProbe,measurePaint:options.measurePaint});const chrome=createNativeChrome();
  const manualPresentation=createManualEntryPresentation();
  // Opt-in CPU composition timing; presentation and GPU work are measured separately.

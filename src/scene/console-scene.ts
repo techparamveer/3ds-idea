@@ -33,6 +33,7 @@ import { createFlickDetector } from '@/os/flick-gesture';
 import { controlBoundsInBase, controlFromObject, isSilverPaintMaterial, resolveModelLayout, type ScreenPlacement, type DirectionalControlName, type ControlDirection } from './model-layout';
 import { installSourcePaintSurface } from './source-paint-surface';
 import { createConsoleFraming } from './framing';
+import { scheduleRaycastAcceleration, type RaycastAccelerationSchedule } from './raycast-acceleration';
 import { ButtonMotion, buttonTravel } from './button-motion';
 import { createDirectionalRig, DirectionalMotion, DIRECTION_VECTOR, clampPad, padDirection, type PadVector } from './directional-motion';
 import { applicationCloseNeedsPaint, bootRevealNeedsPaint, bootTerminalIdentity, bootTerminalPublicationPending, browserRenderQuality, launchTerminalIdentity, launchTerminalPublicationPending, pixelRatioForViewport, screenPaintFps, shutdownTerminalIdentity, shutdownTerminalPublicationPending, type BootTerminalIdentity, type LaunchTerminalIdentity, type ShutdownTerminalIdentity } from './render-quality';
@@ -54,6 +55,8 @@ const FLICK_SETTLE_MS=400;
 const MOTION_SILENT_MS=1500;
 /** Touch has no hover feedback; a near miss this close selects a physical control. */
 const TOUCH_SLOP_PX=24;
+/** Hit-test hierarchy build time a hover may spend while raycasts are still brute force. */
+const HOVER_BUILD_MS=6;
 let nextBannerSession=0;
 export type ConsoleSceneOptions={
   /** Phone or tablet: start closed at the bottom of the viewport and open on a flick or tap. */
@@ -541,7 +544,20 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     const point=ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal,origin),new THREE.Vector3());if(!point)return;
     const local=touchScreen.worldToLocal(point);return{x:(local.x/layout.screens.bottom.widthMm+.5)*320,y:(.5-local.y/layout.screens.bottom.heightMm)*240};
   }
+  // Hover only picks the cursor style, so it needs at most one hit per frame,
+  // from the latest pointer position. Presses and releases flush a pending
+  // hover first, so cursor writes happen in the same order as before.
+  let hoverPoint:{clientX:number;clientY:number}|undefined,hoverFrame:number|undefined,raycastAcceleration:RaycastAccelerationSchedule|undefined,raycastAccelerated=false;
+  function hover(){
+    if(hoverFrame!==undefined){cancelAnimationFrame(hoverFrame);hoverFrame=undefined;}
+    const point=hoverPoint;hoverPoint=undefined;if(!point||drag||disposed)return;
+    // While the hierarchy is incomplete every hover pays for brute force, and on
+    // a slow device that leaves no idle time to build it; build a little here too.
+    if(raycastAcceleration&&!raycastAccelerated)raycastAccelerated=raycastAcceleration.advance(HOVER_BUILD_MS);
+    const h=hit(point);host.style.cursor=h?(controlName(h.object)||h.object===touchScreen?'pointer':'grab'):'default';
+  }
   function pointerDown(e:PointerEvent){
+    hover();
     if(e.pointerType==='touch'){
       touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
       if(touches.size===2){const [a,b]=[...touches.values()];pinchDistance=Math.hypot(a.x-b.x,a.y-b.y);pinchZoom=viewZoom;pointerCancel();host.setPointerCapture(e.pointerId);return;}
@@ -558,7 +574,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   function pointerMove(e:PointerEvent){
     if(touches.has(e.pointerId))touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(touches.size===2&&pinchDistance>0){const [a,b]=[...touches.values()];viewZoom=THREE.MathUtils.clamp(pinchZoom*Math.hypot(a.x-b.x,a.y-b.y)/pinchDistance,1,3);return;}
-    if(!drag){const h=hit(e);host.style.cursor=h?(controlName(h.object)||h.object===touchScreen?'pointer':'grab'):'default';return;}
+    if(!drag){hoverPoint={clientX:e.clientX,clientY:e.clientY};hoverFrame??=requestAnimationFrame(hover);return;}
     if(e.pointerId!==drag.pointerId)return;
     if(drag.pad){pointerPad(drag.pad,e);return;}
     if(drag.screen){const point=touchPosition(e);if(point){drag.touch=point;dispatch({type:'touch',phase:'move',...point,pointerId:e.pointerId},true);}return;}
@@ -574,6 +590,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     release('pointer');
   }
   function pointerUp(e:PointerEvent){
+    hover();
     const wasPinching=pinchDistance>0;touches.delete(e.pointerId);
     if(wasPinching){if(touches.size===0)pinchDistance=0;if(host.hasPointerCapture(e.pointerId))host.releasePointerCapture(e.pointerId);return;}
     if(!drag||e.pointerId!==drag.pointerId)return;const was=drag;drag=null;endPointer(was,false,e);if(host.hasPointerCapture(e.pointerId))host.releasePointerCapture(e.pointerId);host.style.cursor='grab';
@@ -582,7 +599,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     const h=hit(e);if(!h)return;if(angle<90){toggleLid(true);return;}
     if(!controlName(h.object)&&(h.object.parent===hinge||h.object.name.includes('Hinge')))toggleLid();
   }
-  function pointerCancel(){const was=drag;drag=null;if(was){endPointer(was,true);if(host.hasPointerCapture(was.pointerId))host.releasePointerCapture(was.pointerId);}host.style.cursor='grab';}
+  function pointerCancel(){hover();const was=drag;drag=null;if(was){endPointer(was,true);if(host.hasPointerCapture(was.pointerId))host.releasePointerCapture(was.pointerId);}host.style.cursor='grab';}
   function pointerAbort(){touches.clear();pinchDistance=0;pointerCancel();}
   const keyCommands:Record<string,Input>={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',Enter:'open',a:'open',b:'back',Escape:'back',h:'home',p:'power',x:'x',y:'y',q:'l',e:'r',m:'mute','+':'volume-up','-':'volume-down'};
   const heldKeys=new Map<string,AppCommand>();
@@ -771,6 +788,9 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   await renderer.compileAsync(scene,camera);
   topScreen.visible=touchScreen.visible=angle>12;
   renderFrame();started=true;
+  // Exact hit-test acceleration, built in idle time after the first frame.
+  raycastAcceleration=scheduleRaycastAcceleration(model);
+  void raycastAcceleration.done.then(stats=>{if(!disposed)host.dataset.raycast=JSON.stringify({...stats,buildMs:+stats.buildMs.toFixed(1),longestSliceMs:+stats.longestSliceMs.toFixed(1)});});
   start=last=performance.now();
   // Starting the audio device costs ~70-90 ms on the main thread. Do it after
   // the opening, while idle, rather than inside the first key or pointer event.
@@ -863,6 +883,6 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     window.addEventListener('keydown',shortcut,true);
     removeLcdDownload=()=>{captureAbort.abort();window.removeEventListener('keydown',shortcut,true);};
   }
-  const dispose=()=>{stopFlick?.();stopFlick=undefined;liveLcdRecorder?.dispose();removeLcdDownload();if(diagnostics){Reflect.deleteProperty(host,'screenCanvases');Reflect.deleteProperty(host,'captureNativeBanner');}if(lcdCapture)Reflect.deleteProperty(host,'captureScreensAt');state=releaseSystemInputs(state,performance.now()-start);effects.drain(false);effects.dispose();accessible.remove();audio.dispose();screens.dispose();soundRoom.dispose();cameraShoot.dispose();folderBanner.dispose();surfaceDisposed=true;disposed=true;if(surfaceSchedule!==undefined){if(window.cancelIdleCallback)window.cancelIdleCallback(surfaceSchedule);else clearTimeout(surfaceSchedule);}for(const remove of removeSurfaceHooks)remove();for(const texture of surfaceTextures)texture.dispose();cancelAnimationFrame(request);observer.disconnect();renderer.domElement.removeEventListener('webglcontextlost',contextLost);renderer.domElement.removeEventListener('webglcontextrestored',contextRestored);host.removeEventListener('pointerdown',pointerDown);host.removeEventListener('pointermove',pointerMove);host.removeEventListener('pointerup',pointerUp);host.removeEventListener('pointercancel',pointerAbort);host.removeEventListener('lostpointercapture',pointerCancel);host.removeEventListener('keydown',keydown);host.removeEventListener('keyup',keyup);host.removeEventListener('blur',blur);host.removeEventListener('wheel',wheel);motionPreference.removeEventListener('change',motionChanged);document.removeEventListener('visibilitychange',visibilityChanged);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();}}});env.dispose();topTexture.dispose();bottomTexture.dispose();renderer.dispose();renderer.domElement.remove();};
+  const dispose=()=>{stopFlick?.();stopFlick=undefined;liveLcdRecorder?.dispose();removeLcdDownload();if(diagnostics){Reflect.deleteProperty(host,'screenCanvases');Reflect.deleteProperty(host,'captureNativeBanner');}if(lcdCapture)Reflect.deleteProperty(host,'captureScreensAt');state=releaseSystemInputs(state,performance.now()-start);effects.drain(false);effects.dispose();accessible.remove();audio.dispose();screens.dispose();soundRoom.dispose();cameraShoot.dispose();folderBanner.dispose();surfaceDisposed=true;disposed=true;if(surfaceSchedule!==undefined){if(window.cancelIdleCallback)window.cancelIdleCallback(surfaceSchedule);else clearTimeout(surfaceSchedule);}for(const remove of removeSurfaceHooks)remove();for(const texture of surfaceTextures)texture.dispose();cancelAnimationFrame(request);raycastAcceleration?.cancel();if(hoverFrame!==undefined)cancelAnimationFrame(hoverFrame);observer.disconnect();renderer.domElement.removeEventListener('webglcontextlost',contextLost);renderer.domElement.removeEventListener('webglcontextrestored',contextRestored);host.removeEventListener('pointerdown',pointerDown);host.removeEventListener('pointermove',pointerMove);host.removeEventListener('pointerup',pointerUp);host.removeEventListener('pointercancel',pointerAbort);host.removeEventListener('lostpointercapture',pointerCancel);host.removeEventListener('keydown',keydown);host.removeEventListener('keyup',keyup);host.removeEventListener('blur',blur);host.removeEventListener('wheel',wheel);motionPreference.removeEventListener('change',motionChanged);document.removeEventListener('visibilitychange',visibilityChanged);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();}}});env.dispose();topTexture.dispose();bottomTexture.dispose();renderer.dispose();renderer.domElement.remove();};
   return {dispose,armFlickOpen,unlockAudio:()=>{void audio.unlock();}};
 }

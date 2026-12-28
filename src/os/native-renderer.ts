@@ -1,6 +1,7 @@
 import { BitmapFont, nativeTextWriterFlags, type FontManifest } from './bitmap-font';
 import { createNativeTextDiagnostic, type TextInkRun } from './native-text-diagnostics';
-import { blendNativePixel, evaluateNativeMaterial, interpolateNativeQuad, instantiateNativePart, nativeAnimationDiagnostics, nativeMultiplyBlend, nativeOpaquePictureAlphaByte, nativePaneParentPath, nativeTextMetrics, nativeWindowPatches, nativeVisibleRasterRect, poseNativeLayout, rasterNativePicture,
+import { blendNativeRegion, nativeBlendBounds } from './native-blend-region';
+import { evaluateNativeMaterial, interpolateNativeQuad, instantiateNativePart, nativeAnimationDiagnostics, nativeMultiplyBlend, nativeOpaquePictureAlphaByte, nativePaneParentPath, nativeTextMetrics, nativeWindowPatches, nativeVisibleRasterRect, poseNativeLayout, rasterNativePicture,
  type AnimationBinding, type NativeLayout, type NativeText, type NativeMaterial, type NativePack, type NativePane, type NativePicture, type NativePixels, type NativeRasterRegion, type PaneOverrides } from './native-layout';
 
 type Context=CanvasRenderingContext2D;
@@ -283,18 +284,17 @@ export class NativeLayoutRenderer {
    if(target.width!==ctx.canvas.width||target.height!==ctx.canvas.height){target.width=ctx.canvas.width;target.height=ctx.canvas.height;}
    const tmp=target.getContext('2d',{willReadFrequently:true})!,m=darkenTransform??ctx.getTransform();
    tmp.resetTransform();tmp.clearRect(0,0,target.width,target.height);tmp.setTransform(m);tmp.drawImage(canvas,x,y,w,h);tmp.resetTransform();
-   const src=tmp.getImageData(0,0,target.width,target.height),dst=ctx.getImageData(0,0,target.width,target.height),det=m.a*m.d-m.b*m.c;
-   if(!det)return;
-   for(let py=0;py<target.height;py++)for(let px=0;px<target.width;px++){
-    const rx=px+.5-m.e,ry=py+.5-m.f,lx=(m.d*rx-m.c*ry)/det,ly=(-m.b*rx+m.a*ry)/det;
-    if(lx<x||ly<y||lx>=x+w||ly>=y+h)continue;
-    const at=(py*target.width+px)*4,a=Array.from(src.data.subarray(at,at+4),n=>n/255),b=Array.from(dst.data.subarray(at,at+4),n=>n/255);
-    dst.data.set(blendNativePixel(a,b,blend).map(n=>n*255),at);
-    // This target is the LCD's visible RGB. Retaining native blend alpha here
-    // would attenuate edge RGB again when the screen CanvasTexture is sampled.
-    dst.data[at+3]=255;
-   }
-   tmp.putImageData(dst,0,0);ctx.resetTransform();ctx.globalCompositeOperation='copy';diagnostic?.();ctx.drawImage(target,0,0);
+   if(!(m.a*m.d-m.b*m.c))return;
+   // Read and blend only the device pixels the transformed rect can cover.
+   // Pixels outside it were copied back unchanged by the former full-LCD pass.
+   const box=nativeBlendBounds(m,x,y,w,h,target.width,target.height);
+   if(!box){diagnostic?.();return;}
+   const src=tmp.getImageData(box.x,box.y,box.width,box.height),dst=ctx.getImageData(box.x,box.y,box.width,box.height);
+   blendNativeRegion(src.data,dst.data,box,m,x,y,w,h,blend);
+   tmp.putImageData(dst,box.x,box.y);ctx.resetTransform();
+   // Copy stays within the caller's clip and, now, the whole-pixel box.
+   ctx.beginPath();ctx.rect(box.x,box.y,box.width,box.height);ctx.clip();
+   ctx.globalCompositeOperation='copy';diagnostic?.();ctx.drawImage(target,0,0);
   }finally{ctx.restore();}
  }
 

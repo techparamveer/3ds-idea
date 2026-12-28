@@ -26,6 +26,7 @@ import type { FriendsFooterClosePaint } from './friends-footer-close-assets';
 import { validateNotificationsFooterFeedbackAssets } from './notifications-footer-close-assets';
 import { validateManualFooterFeedbackAssets } from './manual-footer-close-assets';
 import { immutableTextDiagnostic, textDestinationDiagnostic, type NativeTextDiagnostic } from './native-text-diagnostics';
+import { assetUrl } from './asset-url.ts';
 
 type CameraTextPair=Readonly<{owner:string;generation:number;pairId:number;stockKey:string|null;source:NativeTextDiagnostic}>;
 export type CameraTextDiagnostic=Readonly<{pair:CameraTextPair;use:'rendered'|'cached-pair';destination:Readonly<{upper:ReturnType<typeof textDestinationDiagnostic>;lower:ReturnType<typeof textDestinationDiagnostic>}>}>;
@@ -263,7 +264,7 @@ export function createStockScreenPresentation(options:{manifestUrl?:string;onCha
   function releaseImages(){for(const image of images.values()){image.onload=null;image.onerror=null;image.src='';}images.clear();nativeImages.clear();}
   function sourceImage(url:string){
     let im=images.get(url);
-    if(!im){if(images.size>=64){const first=images.keys().next().value!;const stale=images.get(first)!;stale.onload=null;stale.onerror=null;stale.src='';images.delete(first);}im=new Image();images.set(url,im);im.onload=()=>{if(!disposed)changed();};im.onerror=()=>{if(!disposed)changed();};im.src=url;}
+    if(!im){if(images.size>=64){const first=images.keys().next().value!;const stale=images.get(first)!;stale.onload=null;stale.onerror=null;stale.src='';images.delete(first);}im=new Image();images.set(url,im);im.onload=()=>{if(!disposed)changed();};im.onerror=()=>{if(!disposed)changed();};im.src=assetUrl(url);}
     return im.complete&&im.naturalWidth?im:undefined;
   }
   function image(ctx:Context,url:string,x:number,y:number,w:number,h:number,fit:MediaFit='contain'){

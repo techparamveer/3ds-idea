@@ -4,6 +4,7 @@ import { cgfxLightingShader, decodeCgfxLutWord, type CgfxLightingData } from './
 import { decodeNativePng } from '../os/native-png';
 import { nativeCameraDirectionBone, nativeYAxialBone } from './cgfx-billboard';
 import type { NativePixels } from '../os/native-layout';
+import { assetUrl } from '../os/asset-url.ts';
 type Color={R:number;G:number;B:number;A:number};
 type Vec={X:number;Y:number;Z:number;W?:number};
 type Coord={Flags?:string;MappingType:string;TransformType:string;ReferenceCameraIndex?:number;Scale:Vec;Rotation:number;Translation:Vec};
@@ -27,12 +28,12 @@ export type FirmwareModelData=CgfxLightingData&{schema:1;sourceSha256:string;mod
 export type FirmwareModelAsset={data:FirmwareModelData;images:Map<string,NativePixels>;mipmaps?:Map<string,readonly NativePixels[]>};
 export type FirmwareModelPlayback={skeletal?:readonly CgfxClipChoice[];material?:readonly CgfxClipChoice[]};
 export async function loadFirmwareModel(url:string):Promise<FirmwareModelAsset>{
- const response=await fetch(url);if(!response.ok)throw new Error(`Model HTTP ${response.status}`);
+ const response=await fetch(assetUrl(url));if(!response.ok)throw new Error(`Model HTTP ${response.status}`);
  const data=await response.json() as FirmwareModelData;
  if(data.schema!==1||!Array.isArray(data.models)||!Array.isArray(data.textures))throw new Error('Invalid firmware model');
  const images=new Map<string,NativePixels>(),mipmaps=new Map<string,readonly NativePixels[]>();
- await Promise.all(data.textures.map(async record=>{const response=await fetch(new URL(record.url,new URL(url,window.location.href)));if(!response.ok)throw new Error(`Model texture HTTP ${response.status}`);images.set(record.name,await decodeNativePng(new Uint8Array(await response.arrayBuffer()),record));
- if(record.mipmaps?.length)mipmaps.set(record.name,await Promise.all(record.mipmaps.map(async mip=>{const response=await fetch(new URL(mip.url,new URL(url,window.location.href)));if(!response.ok)throw new Error(`Model mip HTTP ${response.status}`);return decodeNativePng(new Uint8Array(await response.arrayBuffer()),mip);})));}));
+ await Promise.all(data.textures.map(async record=>{const response=await fetch(assetUrl(new URL(record.url,new URL(url,window.location.href))));if(!response.ok)throw new Error(`Model texture HTTP ${response.status}`);images.set(record.name,await decodeNativePng(new Uint8Array(await response.arrayBuffer()),record));
+ if(record.mipmaps?.length)mipmaps.set(record.name,await Promise.all(record.mipmaps.map(async mip=>{const response=await fetch(assetUrl(new URL(mip.url,new URL(url,window.location.href))));if(!response.ok)throw new Error(`Model mip HTTP ${response.status}`);return decodeNativePng(new Uint8Array(await response.arrayBuffer()),mip);})));}));
  return {data,images,...(mipmaps.size?{mipmaps}:{})};
 }
 const rgba=(c:Color)=>new THREE.Vector4(c.R/255,c.G/255,c.B/255,c.A/255);

@@ -1,7 +1,8 @@
+import { assetUrl } from './asset-url.ts';
 /** Native-resolution screenshot fragments; see public/os/README.md. */
 export function createNativeChrome(){
  const names=['tile-frame','icon-tray','home-footer','settings-glyph','internet-status','battery-status'] as const;
- const images=Object.fromEntries(names.map(name=>{const image=new Image();image.src=`/os/${name}.png`;return [name,image];})) as Record<typeof names[number],HTMLImageElement>;
+ const images=Object.fromEntries(names.map(name=>{const image=new Image();image.src=assetUrl(`/os/${name}.png`);return [name,image];})) as Record<typeof names[number],HTMLImageElement>;
  function draw(c:CanvasRenderingContext2D,name:typeof names[number],x:number,y:number){
   const im=images[name];if(!im.complete||!im.naturalWidth)return false;
   c.drawImage(im,x,y);return true;

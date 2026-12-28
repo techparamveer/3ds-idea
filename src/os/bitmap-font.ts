@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.ts';
 /** Bitmap glyphs keep the CFNT bearings and advances instead of tracing to WOFF. */
 export type Glyph = { sheet: number; sourceSheet?:number; x: number; y: number; width: number; height: number; left: number; advance: number };
 export type FontManifest = {
@@ -441,7 +442,7 @@ export class BitmapFont {
 
 /** Explicit opt-in: absent firmware assets must not cause a silent authenticity claim. */
 export async function loadBitmapFont(url: string, signal?: AbortSignal): Promise<BitmapFont> {
-  const response = await fetch(url,{signal});
+  const response = await fetch(assetUrl(url),{signal});
   if (!response.ok) throw new Error(`Font manifest: HTTP ${response.status}`);
   const manifest = validateBitmapFont(await response.json());
   const sheets = await Promise.all(manifest.sheets.map(async name => {
@@ -453,7 +454,7 @@ export async function loadBitmapFont(url: string, signal?: AbortSignal): Promise
 
 /** Fetch allows an abandoned title load to cancel its pending image transfers. */
 export async function loadNativeImage(url:string,signal?:AbortSignal):Promise<HTMLImageElement>{
- const response=await fetch(url,{signal});if(!response.ok)throw new Error(`Image HTTP ${response.status}: ${url}`);
+ const response=await fetch(assetUrl(url),{signal});if(!response.ok)throw new Error(`Image HTTP ${response.status}: ${url}`);
  const blob=await response.blob();signal?.throwIfAborted();const objectUrl=URL.createObjectURL(blob),image=new Image();
  try{image.src=objectUrl;await image.decode();signal?.throwIfAborted();return image;}finally{URL.revokeObjectURL(objectUrl);}
 }

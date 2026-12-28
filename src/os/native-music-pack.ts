@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.ts';
 /** Fetch only the allowlisted HOME music delivery pack. Validation/synthesis live in the worker. */
 export type NativeMusicRawPack = { manifest: unknown; files: { name: string; buffer: ArrayBuffer }[] };
 const names = ['music.cseq', 'music-resume.cseq', 'tables.bin', ...Array.from({ length: 5 }, (_, i) => `wave-3-${i}.pcm`)];
@@ -14,7 +15,7 @@ export async function loadNativeMusicPack(manifestUrl: string, options: { signal
   const fetchAsset = options.fetch ?? globalThis.fetch;
   async function read(url: URL, limit: number): Promise<Uint8Array> {
     signal.throwIfAborted();
-    const response = await fetchAsset(url, { signal, redirect: 'error' });
+    const response = await fetchAsset(assetUrl(url), { signal, redirect: 'error' });
     if (!response.ok) throw new Error(`Native music HTTP ${response.status}: ${url.pathname}`);
     const declared = response.headers.get('content-length');
     if (declared !== null && Number(declared) > limit) {

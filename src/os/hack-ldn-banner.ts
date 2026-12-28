@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.ts';
 /** Blender-authored portfolio adaptation, independent of native firmware packs. */
 const FRAME_WIDTH = 180;
 const FRAME_HEIGHT = 148;
@@ -21,7 +22,7 @@ export function createHackLdnBanner() {
   function load() {
     const pending = new Image();
     image = pending;
-    pending.src = '/portfolio/hack-ldn-2025/atlas.png';
+    pending.src = assetUrl('/portfolio/hack-ldn-2025/atlas.png');
     return pending.decode().then(() => {
       if (!disposed && image === pending) {
         ready = pending.naturalWidth === FRAME_WIDTH * COLUMNS

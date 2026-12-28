@@ -18,6 +18,7 @@ import { notesIntroSourcesFromPacks } from './notes-intro-publication';
 import { createNotesIntroSession } from './notes-intro-session';
 import { createNotesBootCoverSession, notesBootCoverSourcesFromPacks } from './notes-boot-cover';
 import type { NativePack } from './native-layout';
+import { assetUrl } from './asset-url.ts';
 type C=CanvasRenderingContext2D;
 const nativeFonts=new WeakMap<C,BitmapFont>();
 export function setPortfolioFont(ctx:C,font?:BitmapFont){if(font)nativeFonts.set(ctx,font);else nativeFonts.delete(ctx);}
@@ -148,7 +149,7 @@ export function createPortfolioGraphics(options:{soundRoom?:StockModelBackground
  // HOME needs the menu icons before its first paint. Entry photos appear only
  // inside an app, so they download once those are settled rather than sharing
  // bandwidth with the first-frame banner atlases.
- const load=(url:string)=>{if(images.has(url))return;const image=new Image();image.src=url;images.set(url,image);return image.decode();};
+ const load=(url:string)=>{if(images.has(url))return;const image=new Image();image.src=assetUrl(url);images.set(url,image);return image.decode();};
  const ready=Promise.allSettled([...([...new Set(apps.map(a=>a.icon))].map(load)),nvidiaBanner.ready,hackLdnBanner.ready]).then(()=>{menuIcons.clear();});
  void ready.then(()=>{for(const url of new Set(apps.flatMap(a=>a.entries.flatMap(e=>e.images??[]))))load(url)?.catch(()=>undefined);});
  function fit(c:C,url:string,x:number,y:number,w:number,h:number){const im=images.get(url);if(!im?.naturalWidth)return false;const k=Math.min(w/im.naturalWidth,h/im.naturalHeight);c.drawImage(im,x+(w-im.naturalWidth*k)/2,y+(h-im.naturalHeight*k)/2,im.naturalWidth*k,im.naturalHeight*k);return true;}

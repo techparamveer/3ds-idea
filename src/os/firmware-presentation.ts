@@ -30,6 +30,7 @@ import { notificationsFooterCoverBindings, validateNotificationsFooterCoverAsset
 import { appletEntryBindings, appletEntryOverrides, validateAppletEntryAssets, type AppletEntryAppId } from './applet-entry-assets';
 import type { ManualEntryPose } from './manual-entry-presentation';
 import { drawHomePauseLower } from './home-pause-lower';
+import { assetUrl } from './asset-url.ts';
 
 type Context=CanvasRenderingContext2D;
 export type FirmwarePresentationAssets={sharedFont:BitmapFont;hudFont:BitmapFont;renderer:NativeLayoutRenderer;titleIcons:Map<string,HTMLImageElement>;titleIconPixels:Map<string,NativePixels>;titleDescriptions:Map<string,string>;settingsBalloonText:string|null;healthBalloonText:string|null;soundBalloonText:string|null;cameraBalloonText:string|null;diagnostics:string[];dispose():void};
@@ -43,7 +44,7 @@ export async function loadFirmwarePresentationAssets(manifestUrl='/os/firmware/1
  const abort=()=>controller.abort(signal?.reason);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  const fonts:BitmapFont[]=[];
  try{
-  const json=async <T>(url:string):Promise<T>=>{const response=await fetch(new URL(url,base),{signal:controller.signal});if(!response.ok)throw new Error(`Firmware asset HTTP ${response.status}: ${url}`);return response.json();};
+  const json=async <T>(url:string):Promise<T>=>{const response=await fetch(assetUrl(new URL(url,base)),{signal:controller.signal});if(!response.ok)throw new Error(`Firmware asset HTTP ${response.status}: ${url}`);return response.json();};
   const manifest=await json<Manifest>(base.href);
   if(manifest.schema!==1||manifest.firmware!=='10.7.0-32E'||!manifest.fonts||!manifest.home)throw new Error('Unsupported firmware presentation manifest');
   const settingsBalloonText=selectHomeSettingsBalloonText(manifest);
@@ -60,13 +61,13 @@ export async function loadFirmwarePresentationAssets(manifestUrl='/os/firmware/1
   await Promise.all(Object.entries(manifest.titles??{}).map(async ([titleId,title])=>{
    if(!/^[a-f0-9]{16}$/i.test(titleId)||!title.icon||!/^icons\/[a-z0-9-]+\.png$/.test(title.icon))return;
    try{
-    const response=await fetch(new URL(title.icon,base),{signal:controller.signal});
+    const response=await fetch(assetUrl(new URL(title.icon,base)),{signal:controller.signal});
     if(!response.ok)throw new Error(`Firmware icon HTTP ${response.status}: ${title.icon}`);
     const pixels=await decodeNativePng(new Uint8Array(await response.arrayBuffer()),{width:48,height:48},controller.signal);
     titleIconPixels.set(titleId.toLowerCase(),pixels);
    }catch(error){if(controller.signal.aborted)throw error;/* Other native presentation remains independently usable. */}
    if(typeof Image==='undefined')return;
-   const icon=new Image();icon.src=new URL(title.icon,base).href;
+   const icon=new Image();icon.src=assetUrl(new URL(title.icon,base).href);
    try{await icon.decode();if(icon.naturalWidth===48&&icon.naturalHeight===48)titleIcons.set(titleId.toLowerCase(),icon);}catch{/* The remaining native presentation can still load. */}
   }));
   const font=async (url:string)=>{const result=await loadBitmapFont(new URL(url,base).href,controller.signal);fonts.push(result);return result;};
@@ -87,7 +88,7 @@ export async function loadFirmwarePresentationAssets(manifestUrl='/os/firmware/1
    await Promise.all([...needed].map(async key=>{
     const record=pack.textures[key];if(!record)throw new Error(`Missing texture record ${name}/${key}`);
     const decodeKey=`${record.picaFormat??'rgba'}:${record.url}`;let pending=decoded.get(decodeKey);
-    if(!pending){pending=(async()=>{const response=await fetch(new URL(record.url,base),{signal:controller.signal});
+    if(!pending){pending=(async()=>{const response=await fetch(assetUrl(new URL(record.url,base)),{signal:controller.signal});
      if(!response.ok)throw new Error(`Firmware texture HTTP ${response.status}: ${key}`);
      return nativeTextureSamplePixels(await decodeNativePng(new Uint8Array(await response.arrayBuffer()),record,controller.signal),record.picaFormat);})();decoded.set(decodeKey,pending);}
     const pixels=await pending;if(pixels.width!==record.width||pixels.height!==record.height)throw new Error(`Texture dimensions differ: ${key}`);images.set(key,pixels);

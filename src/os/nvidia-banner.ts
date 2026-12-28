@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.ts';
 /** Blender-authored portfolio adaptation, independent of native firmware packs. */
 /** Wider than the other banners so the logo draws about 1.4x larger. */
 const FRAME_WIDTH = 260;
@@ -20,12 +21,12 @@ export function createNvidiaBanner() {
   let disposed = false;
   let startedAt: number | undefined;
   let captionReady = false;
-  const captionFont = new FontFace('NVIDIA-NALA', 'url(/portfolio/nvidia-transform/nvidia-nala.woff2)', { weight: '100 900' });
+  const captionFont = new FontFace('NVIDIA-NALA', `url(${assetUrl('/portfolio/nvidia-transform/nvidia-nala.woff2')})`, { weight: '100 900' });
 
   function load() {
     const pending = new Image();
     image = pending;
-    pending.src = '/portfolio/nvidia-transform/atlas.png';
+    pending.src = assetUrl('/portfolio/nvidia-transform/atlas.png');
     return pending.decode().then(() => {
       if (!disposed && image === pending) {
         ready = pending.naturalWidth === FRAME_WIDTH * COLUMNS

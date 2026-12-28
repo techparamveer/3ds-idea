@@ -1,6 +1,7 @@
 import { createNativeMusicTransport } from './native-music-transport.ts';
 import { loadNativeMusicPack } from './native-music-pack.ts';
 import type { MusicEntry } from './native-home-audio/types.ts';
+import { assetUrl } from './asset-url.ts';
 
 export type Sound = 'select' | 'open' | 'open-effect' | 'back' | 'home' | 'power' | 'touch' | 'grab' | 'drop' | 'folder-open' | 'folder-close' | 'scroll-invalid' | 'toolbar-select';
 export type AudioCue = { name: string; url: string; sampleRate: number; samples: number; loopStart: number | null; loopEnd: number | null };
@@ -42,7 +43,7 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
   const pending = new Map<string, Promise<AudioBuffer | undefined>>();
   const bytes = new Map<string, Promise<ArrayBuffer>>();
   const base = new URL(manifestUrl, typeof location === 'undefined' ? 'http://localhost/' : location.href);
-  const pack = fetchAsset(base, { signal: abort.signal }).then(async response => {
+  const pack = fetchAsset(assetUrl(base), { signal: abort.signal }).then(async response => {
     if (!response.ok) throw new Error(`Audio pack HTTP ${response.status}`);
     const value = await response.json() as AudioPack;
     if (value.schema !== 1 || !value.cues || typeof value.cues !== 'object') throw new Error('Invalid native audio pack');
@@ -58,7 +59,7 @@ export function createMenuAudio(manifestUrl = '/os/firmware/10.7.0-32E/audio/aud
   }).catch(error => { if (!disposed) failure = String(error); return undefined; });
 
   function fetchBytes(name: string, cue: AudioCue) {
-    if (!bytes.has(name)) bytes.set(name, fetchAsset(new URL(cue.url, base), { signal: abort.signal }).then(response => {
+    if (!bytes.has(name)) bytes.set(name, fetchAsset(assetUrl(new URL(cue.url, base)), { signal: abort.signal }).then(response => {
       if (!response.ok) throw new Error(`Native audio ${name}: HTTP ${response.status}`);
       return response.arrayBuffer();
     }));

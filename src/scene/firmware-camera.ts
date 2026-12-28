@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { assetUrl } from '../os/asset-url.ts';
 
 export type FirmwareCameraData={schema:1;cameras:{name:string;position:number[];rotation:number[];scale:number[];viewType:string;aimTarget:number[];aimTwist:number;projectionType:string;perspectiveFovRadians:number;aspect:number;near:number;far:number}[]};
 
@@ -18,6 +19,6 @@ export function createFirmwareCamera(data:FirmwareCameraData):THREE.PerspectiveC
 }
 
 export async function loadFirmwareCamera(url:string):Promise<THREE.PerspectiveCamera>{
- const response=await fetch(url);if(!response.ok)throw new Error(`Camera HTTP ${response.status}`);
+ const response=await fetch(assetUrl(url));if(!response.ok)throw new Error(`Camera HTTP ${response.status}`);
  return createFirmwareCamera(await response.json());
 }

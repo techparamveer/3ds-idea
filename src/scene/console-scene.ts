@@ -45,6 +45,7 @@ import { healthTopLoopFrame } from '@/os/stock-health-scroll';
 import { cameraTextProbeEnabled, captureAtHealthFrame, encodeNativeLcdPair, lcdCaptureEnabled, lcdHomeHudSample, lcdDownloadPayload, lcdDownloadRequest } from './lcd-capture';
 import { mountLiveLcdRecorder } from './live-lcd-recorder';
 import { createLcdDisplayMaterial, createLcdDisplayTexture } from './lcd-display';
+import { createCanvasPixelReader, createLcdUploadGate } from './lcd-upload-gate';
 import { homeHudReducedMotionParityPaintDue, hudSecondParity } from '../os/device-status-profile';
 
 const RAD = Math.PI / 180;
@@ -156,6 +157,13 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   for(const id of ['game-notes','friends','notifications','browser','miiverse'])addControl(`Open ${getTitle(id)!.title}`,()=>{if(state.system?.phase==='home')commit((current,now)=>{const next=launchHomeShortcut(current,id,now);screens.skipAppletEntryForAccessibilityShortcut(next);return next;},'open',true);});
   let announced='';
   const topTexture=createLcdDisplayTexture(screens.top,renderer),bottomTexture=createLcdDisplayTexture(screens.bottom,renderer);
+  // Exact: a canvas whose pixels equal its last upload keeps its texture.
+  const lcdUploads=createLcdUploadGate(createCanvasPixelReader(screens.top),createCanvasPixelReader(screens.bottom));
+  // A paint whose pair was already on the presented frame still owes the
+  // publication receipt that a render would have given it.
+  let lcdReceiptPending=false;
+  /** Marks LCD textures for upload: only changed ones when `compare`, else both. True when any was marked. */
+  function uploadChangedScreens(compare=false){const changed=lcdUploads.decide(compare);if(changed.upper)topTexture.needsUpdate=true;if(changed.lower)bottomTexture.needsUpdate=true;return changed.upper||changed.lower;}
   // All locations below are the same millimetre coordinates as the Blender file.
   // Screen planes have dedicated UVs, separate from the shell's paint unwrap.
   // Keep LCD artwork self-lit while the dark front surface catches restrained
@@ -304,17 +312,18 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     lastShutdownPaintIdentity=nativeSystem?shutdownTerminalIdentity(system,elapsedMs,reduced,contextGeneration):null;
     if(diagnostics){const close=sampleSystemHomeFolderClose(state);host.dataset.screenPaint=JSON.stringify({at:performance.now(),phase:system.phase,phaseElapsedMs:elapsedMs-system.since,bootRevealFrame:lastBootPaintFrame,homeUpdates:system.homeClock.updateCount,cursor:cursorDiagnostic(),applicationClose:system.homeApplicationTransition,closePhase:close?.controller.phase??null,closeFrame:close?.controller.folder.appliedFrame??null,entryMotion:entryMotion??null,manualEntry:manualEntry??null,appletEntry:appletEntry??null,notesClose:notesClose??null,notificationsClose:notificationsClose??null,resume:resume??null,manualClose:manualClose??null,friendsClose:friendsClose??null,webClose:webClose??null,...(cameraTextProbe?{cameraText:cameraText??null}:{}),timing:nativeSystem?null:screens.paintTiming()});}
   }
-  function paint(){updateAudio();for(const o of powerLeds){const m=o.material as THREE.MeshStandardMaterial;m.emissive.set(state.powered?0x0060ff:0x000000);m.emissiveIntensity=state.powered?2:0;m.color.set(state.powered?0x0055bb:0x151c1d);}for(const [material,intensity] of sourceIndicatorIntensity)material.emissiveIntensity=state.powered?intensity:0;paintScreens(performance.now(),true);topMat.emissiveIntensity=bottomMat.emissiveIntensity=state.powered?state.brightness*(state.powerSaving ? .85 : 1)*.97:0;writeState();}
+  function paint(){updateAudio();for(const o of powerLeds){const m=o.material as THREE.MeshStandardMaterial;m.emissive.set(state.powered?0x0060ff:0x000000);m.emissiveIntensity=state.powered?2:0;m.color.set(state.powered?0x0055bb:0x151c1d);}for(const [material,intensity] of sourceIndicatorIntensity)material.emissiveIntensity=state.powered?intensity:0;paintScreens(performance.now(),true);topMat.emissiveIntensity=bottomMat.emissiveIntensity=state.powered?state.brightness*(state.powerSaving ? .85 : 1)*.97:0;schedule.invalidate();writeState();}
   // State-driven paints (input, saves, minute, reduced-motion HUD parity)
   // reuse the cadence's HOME background sample instead of a synchronous GPU
   // readback in the event handler, and leave the cadence clock alone, so the
   // background is sampled on the same LCD cadence as without input.
   // rAF's timestamp can predate the previous render receipt. Manual and
   // outgoing applet samples share the fresh clock; other clocks keep frame time.
-  function paintScreens(now:number,stateDriven=false){
+  // Only the free-running cadence compares; input, transition and capture paints upload as before.
+  function paintScreens(now:number,stateDriven=false,compare=false){
     if(!stateDriven)lastScreenPaint=now;
     lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const painted=screens.paint(state,new Date(),now-start,{manualEntryObservedElapsedMs:performance.now()-start,...(stateDriven?{reuseHomeBackgroundMs:1000/quality.screenFps}:{})});
-    recordScreenPaint(now-start,painted?.nativeSystem===true,painted?.entryMotion,painted?.manualEntry,painted?.appletEntry,painted?.notesClose,painted?.notificationsClose,painted?.resume,painted?.manualClose,painted?.cameraText,painted?.friendsClose,painted?.webClose);topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;schedule.invalidate();return painted;
+    recordScreenPaint(now-start,painted?.nativeSystem===true,painted?.entryMotion,painted?.manualEntry,painted?.appletEntry,painted?.notesClose,painted?.notificationsClose,painted?.resume,painted?.manualClose,painted?.cameraText,painted?.friendsClose,painted?.webClose);if(uploadChangedScreens(compare&&!stateDriven))schedule.invalidate();else lcdReceiptPending=true;return painted;
   }
   const soundNames=new Set<string>(['select','open','open-effect','back','home','power','touch','grab','drop','folder-open','folder-close','scroll-invalid','toolbar-select']);
   function observeFolderBanner(clock=bannerClock(),selection?:HomeBannerHostSelection){
@@ -610,8 +619,8 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   const observer=new ResizeObserver(resize);observer.observe(host);resize();
   // A lost or restored context has lost the presented frame and every upload.
   const resetTerminalPublications=()=>{contextGeneration++;revokeTerminalPublications();};
-  const contextLost=(event:Event)=>{liveLcdRecorder?.unavailable('context-lost');event.preventDefault();resetTerminalPublications();schedule.invalidate();};
-  const contextRestored=()=>{resetTerminalPublications();schedule.invalidate();renderer.shadowMap.needsUpdate=true;};
+  const contextLost=(event:Event)=>{liveLcdRecorder?.unavailable('context-lost');event.preventDefault();resetTerminalPublications();lcdUploads.reset();schedule.invalidate();};
+  const contextRestored=()=>{resetTerminalPublications();lcdUploads.reset();topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;schedule.invalidate();renderer.shadowMap.needsUpdate=true;};
   renderer.domElement.addEventListener('webglcontextlost',contextLost);renderer.domElement.addEventListener('webglcontextrestored',contextRestored);
   host.addEventListener('pointerdown',pointerDown);host.addEventListener('pointermove',pointerMove);host.addEventListener('pointerup',pointerUp);host.addEventListener('pointercancel',pointerAbort);host.addEventListener('lostpointercapture',pointerCancel);host.addEventListener('keydown',keydown);host.addEventListener('keyup',keyup);host.addEventListener('blur',blur);host.addEventListener('wheel',wheel,{passive:false});motionPreference.addEventListener('change',motionChanged);document.addEventListener('visibilitychange',visibilityChanged);
   // Enable keyboard play on first load without taking focus from another control.
@@ -645,21 +654,24 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     }
     host.dataset.targets=JSON.stringify(targets);projectedTargetWidth=width;projectedTargetHeight=height;
   }
-  function renderFrame(){
+  /** reusePresented: when nothing changed since the presented frame, which then
+   * already shows the painted pair, skip the WebGL draw but publish as a render. */
+  function renderFrame(reusePresented=false){
     if(renderer.getContext().isContextLost()){liveLcdRecorder?.unavailable('context-lost');revokeTerminalPublications();return;}
     if(entryPublicationRepaintPending&&!document.hidden&&state.powered&&!state.system!.sleeping&&angle>12&&topScreen.visible&&touchScreen.visible){paintScreens(performance.now());entryPublicationRepaintPending=false;}
-    const sample=poseSample(),plan=schedule.plan(sample);
+    lcdReceiptPending=false;
+    const sample=poseSample(),plan=schedule.plan(sample),drawn=!reusePresented||plan.render;
     if(plan.shadows)renderer.shadowMap.needsUpdate=true;
     scene.updateMatrixWorld(true);fitConsole({margin:framingMargin,bottomAnchor:frameAnchor});camera.updateProjectionMatrix();publishProjectedTargets(plan.shadows);
-    try{renderer.render(scene,camera);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
-    frame++;schedule.presented(sample);lastBootPresentedFrame=lastBootPaintFrame;
+    if(drawn)try{renderer.render(scene,camera);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
+    frame++;if(drawn)schedule.presented(sample);lastBootPresentedFrame=lastBootPaintFrame;
     const validPublication=!document.hidden&&state.powered&&!state.system!.sleeping&&angle>12&&topScreen.visible&&touchScreen.visible&&!renderer.getContext().isContextLost();
     if(validPublication)screens.presentPublications(state,()=>performance.now()-start);
     else{entryPublicationRepaintPending=true;screens.revokePublications();}
     lastBootPresentedIdentity=validPublication?lastBootPaintIdentity:null;
     lastLaunchPresentedIdentity=validPublication?lastLaunchPaintIdentity:null;
     lastShutdownPresentedIdentity=validPublication?lastShutdownPaintIdentity:null;
-    if(diagnostics)host.dataset.screenPresented=JSON.stringify({at:performance.now(),frame,validPublication,paint:JSON.parse(host.dataset.screenPaint??'null')});
+    if(diagnostics)host.dataset.screenPresented=JSON.stringify({at:performance.now(),frame,drawn,validPublication,paint:JSON.parse(host.dataset.screenPaint??'null')});
     liveLcdRecorder?.observe(host.dataset.screenPresented,host.dataset.screenPaint);
     if(validPublication){
       // Capture-fitted return boundary: retire only this primary after the
@@ -744,16 +756,16 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     const lcdFps=screenPaintFps(quality,closeAdvanced||entryActive);
     const bootFrame=state.system!.phase==='boot'?bootRevealFrame(now-start-state.system!.since,reduced):null;
     const bootPaintDue=state.powered&&angle>12&&!document.hidden&&!state.system!.sleeping&&bootRevealNeedsPaint(bootFrame,lastBootPaintFrame,reduced);
-    if(bootPaintDue||state.powered&&angle>12&&!document.hidden&&(!reduced||state.system?.phase==='app')&&(lcdFps>=60||now-lastScreenPaint>=1000/lcdFps||quality.tier!=='constrained'&&screens.portfolioBannerFrameDue(now-start,reduced)))paintScreens(now);
+    if(bootPaintDue||state.powered&&angle>12&&!document.hidden&&(!reduced||state.system?.phase==='app')&&(lcdFps>=60||now-lastScreenPaint>=1000/lcdFps||quality.tier!=='constrained'&&screens.portfolioBannerFrameDue(now-start,reduced)))paintScreens(now,false,!bootPaintDue);
     if(host.dataset.hinge!==angle.toFixed(1))host.dataset.hinge=angle.toFixed(1);if(host.dataset.intro!==String(intro))host.dataset.intro=String(intro);
     camera.zoom=reduced?viewZoom:THREE.MathUtils.damp(camera.zoom,viewZoom,10,dt);
     const bootPublishDue=state.powered&&angle>12&&!document.hidden&&!state.system!.sleeping&&bootRevealNeedsPaint(lastBootPaintFrame,lastBootPresentedFrame,reduced);
     const renderDue=bootPublishDue||quality.renderFps>=60||now-lastRender>=1000/quality.renderFps;
     const plan=renderDue?schedule.plan(poseSample()):undefined;
-    if(plan?.render&&!terminalPublicationPending){
+    if(plan&&(plan.render||lcdReceiptPending)&&!terminalPublicationPending){
      lastRender=now;if(diagnostics)host.dataset.zoom=camera.zoom.toFixed(2);
      // Publish repeatable browser-QA coordinates from the exact frame being drawn.
-     renderFrame();
+     renderFrame(!plan.render);
     }
     request=requestAnimationFrame(animate);
   }
@@ -790,7 +802,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
       const drawn=kind==='default'?folderBanner.drawDefaultFrame(ctx,frame):folderBanner.drawFrame(ctx,frame,label);
       if(!drawn)throw new Error('Native diagnostic banner unavailable');
       return canvas.toDataURL();
-    }finally{const restoredAt=performance.now()-start;lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const restored=screens.paint(state,new Date(),restoredAt);recordScreenPaint(restoredAt,restored?.nativeSystem===true,restored?.entryMotion,undefined,undefined,undefined,undefined,restored?.resume,restored?.manualClose,restored?.cameraText,restored?.friendsClose,restored?.webClose);topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;schedule.invalidate();canvas.width=canvas.height=0;}
+    }finally{const restoredAt=performance.now()-start;lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const restored=screens.paint(state,new Date(),restoredAt);recordScreenPaint(restoredAt,restored?.nativeSystem===true,restored?.entryMotion,undefined,undefined,undefined,undefined,restored?.resume,restored?.manualClose,restored?.cameraText,restored?.friendsClose,restored?.webClose);uploadChangedScreens();schedule.invalidate();canvas.width=canvas.height=0;}
   }});}
   let removeLcdDownload=()=>{};
   if(lcdCapture){const captureScreensAt=(elapsedMs:number,isoDate?:string,bannerFrame?:number,hudSample?:unknown,bannerSkeletalFrame?:number,captureFrames?:{healthBannerFrame?:number;homeWallpaperFrame?:number;homeCursorLoopFrame?:number})=>{
@@ -823,7 +835,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     verificationBannerFrame=bannerFrame;verificationBannerSkeletalFrame=bannerSkeletalFrame;
     verificationHealthBannerFrame=captureFrames?.healthBannerFrame;
     try{lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const painted=screens.paint(state,date,elapsedMs,{sampleCalendar:isoDate!==undefined,homeHudSample,...(captureFrames?.homeWallpaperFrame===undefined?{}:{homeWallpaperFrame:captureFrames.homeWallpaperFrame}),...(captureFrames?.homeCursorLoopFrame===undefined?{}:{homeCursorLoopFrame:captureFrames.homeCursorLoopFrame})});if(captureFrames?.healthBannerFrame!==undefined&&(!painted?.homeWallpaper||!painted.healthBanner))throw new Error('Health HOME source-frame capture could not render both firmware models');if(captureFrames?.homeWallpaperFrame!==undefined&&captureFrames.healthBannerFrame===undefined&&!painted?.homeWallpaper)throw new Error('HOME wallpaper source-frame capture could not render BannerBG_Loop');const view=getHomeBannerHostView(bannerHost);return {elapsedMs,date:date.toISOString(),homeHudSample:homeHudSample??null,homeHudSampling:homeHudSample?'verification-source-pose':'live-default',calendarSampling:isoDate===undefined?'live-retained':'verification-settings-local-replay',homeUpdates:state.system!.homeClock.updateCount,homeCursor:cursorDiagnostic(captureFrames?.homeCursorLoopFrame),applicationClose:state.system!.homeApplicationTransition,folderBanner:{...view,background:getHomeBannerHostBackgroundFrame(bannerHost)},bannerSample:captureFrames?.healthBannerFrame!==undefined?{selectedTitle:'health-safety',skeletalFrame:captureFrames.healthBannerFrame,materialFrame:view.status==='active'?view.primary.motion.material.frame:null}:view.status==='active'?settingsBannerPhase(view.primary.motion,reduced,bannerFrame,bannerSkeletalFrame).sample:null,...(captureFrames?.healthBannerFrame!==undefined?{selectedTitle:'health-safety',forcedFrames:{healthBannerSkeletalFrame:captureFrames.healthBannerFrame,homeWallpaperSceneInSkeletalFrame:20,homeWallpaperMaterialFrame:captureFrames.homeWallpaperFrame,...(captureFrames.homeCursorLoopFrame===undefined?{}:{homeCursorLoopFrame:captureFrames.homeCursorLoopFrame})},synthetic:true}:captureFrames?.homeWallpaperFrame!==undefined?{forcedFrames:{homeWallpaperSceneInSkeletalFrame:20,homeWallpaperMaterialFrame:captureFrames.homeWallpaperFrame,...(captureFrames.homeCursorLoopFrame===undefined?{}:{homeCursorLoopFrame:captureFrames.homeCursorLoopFrame})},synthetic:true}:captureFrames?.homeCursorLoopFrame!==undefined?{forcedFrames:{homeCursorLoopFrame:captureFrames.homeCursorLoopFrame},synthetic:true}:{synthetic:false}),...encodeNativeLcdPair(screens.nativeTop,screens.bottom)};}
-    finally{verificationBannerFrame=undefined;verificationBannerSkeletalFrame=undefined;verificationHealthBannerFrame=undefined;const restoredAt=performance.now()-start;lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const restored=screens.paint(state,new Date(),restoredAt);recordScreenPaint(restoredAt,restored?.nativeSystem===true,restored?.entryMotion,undefined,undefined,undefined,undefined,restored?.resume,restored?.manualClose,restored?.cameraText,restored?.friendsClose,restored?.webClose);topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;}
+    finally{verificationBannerFrame=undefined;verificationBannerSkeletalFrame=undefined;verificationHealthBannerFrame=undefined;const restoredAt=performance.now()-start;lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const restored=screens.paint(state,new Date(),restoredAt);recordScreenPaint(restoredAt,restored?.nativeSystem===true,restored?.entryMotion,undefined,undefined,undefined,undefined,restored?.resume,restored?.manualClose,restored?.cameraText,restored?.friendsClose,restored?.webClose);uploadChangedScreens();}
   };
     Object.assign(host,{captureScreensAt});
     const captureAbort=new AbortController();

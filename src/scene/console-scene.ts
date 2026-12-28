@@ -695,6 +695,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     if(plan.shadows)renderer.shadowMap.needsUpdate=true;
     scene.updateMatrixWorld(true);fitConsole({margin:framingMargin,bottomAnchor:frameAnchor});camera.updateProjectionMatrix();publishProjectedTargets(plan.shadows);
     let lcdOnlyDrawn=false;
+    lcdOnlyRender.record=!plan.shadows;
     try{lcdOnlyDrawn=drawConsole(plan.lcdOnly);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
     frame++;schedule.presented(sample,lcdOnlyDrawn);lastBootPresentedFrame=lastBootPaintFrame;
     const validPublication=!document.hidden&&state.powered&&!state.system!.sleeping&&angle>12&&topScreen.visible&&touchScreen.visible&&!renderer.getContext().isContextLost();

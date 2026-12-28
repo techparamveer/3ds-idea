@@ -44,8 +44,12 @@ function createRenderFingerprint(renderer: THREE.WebGLRenderer, scene: THREE.Sce
     const record = source as Record<string, unknown>;
     for (const key of keysOf(source)) value(out, record[key]);
   }
+  // A material shared by several meshes is captured once per fingerprint.
+  const captured = new Set<THREE.Material>();
   function material(out: unknown[], item: THREE.Material) {
     out.push('material', item.uuid, item.version);
+    if (captured.has(item)) return;
+    captured.add(item);
     properties(out, item);
     const uniforms = (item as THREE.ShaderMaterial).uniforms;
     if (uniforms) for (const name in uniforms) { out.push(name); value(out, uniforms[name].value); }
@@ -56,7 +60,7 @@ function createRenderFingerprint(renderer: THREE.WebGLRenderer, scene: THREE.Sce
     if (!object.matrixAutoUpdate) out.push(...object.matrix.elements);
   }
   return function capture(out: unknown[]) {
-    out.length = 0;
+    out.length = 0; captured.clear();
     renderer.getDrawingBufferSize(size); renderer.getViewport(viewport);
     out.push(size.x, size.y, renderer.getPixelRatio(), viewport.x, viewport.y, viewport.z, viewport.w, renderer.getScissorTest(), renderer.toneMapping, renderer.toneMappingExposure, renderer.outputColorSpace,
       renderer.getClearColor(color).r, color.g, color.b, renderer.getClearAlpha(), renderer.autoClear, renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil, renderer.sortObjects, renderer.localClippingEnabled, renderer.clippingPlanes.length,
@@ -131,6 +135,10 @@ export function createLcdOnlyRender(renderer: THREE.WebGLRenderer, scene: THREE.
   const capture = createRenderFingerprint(renderer, scene, camera, lcdTextures, renderTargetRenders);
   let reference: unknown[] | null = null, scratch: unknown[] = [];
   let rendering = 0, drawingLcdOnly = false;
+  // While the pose moves, the next frame cannot be LCD-only, so a full render
+  // need not record a fingerprint: the frame after motion stops renders in
+  // full once more and records it.
+  const control = { record: true };
   const timing = { captures: 0, totalMs: 0, maxMs: 0, values: 0 };
   const timedCapture = (out: unknown[]) => {
     const started = performance.now(); capture(out);
@@ -146,7 +154,10 @@ export function createLcdOnlyRender(renderer: THREE.WebGLRenderer, scene: THREE.
     rendering++;
     try { render(target, view); } finally { rendering--; }
     if (renderTarget) { for (const texture of renderTarget.textures) renderTargetRenders.set(texture, (renderTargetRenders.get(texture) ?? 0) + 1); return; }
-    if (!lcdOnly && target === scene && view === camera) { const recorded = timedCapture(scratch); scratch = reference ?? []; reference = recorded; }
+    if (!lcdOnly && target === scene && view === camera) {
+      if (!control.record) { reference = null; return; }
+      const recorded = timedCapture(scratch); scratch = reference ?? []; reference = recorded;
+    }
   };
   renderer.clear = (color?: boolean, depth?: boolean, stencil?: boolean) => { if (!rendering && !renderer.getRenderTarget()) reference = null; clear(color, depth, stencil); };
   for (const name of ['setSize', 'setPixelRatio', 'setDrawingBufferSize'] as const) {
@@ -190,7 +201,11 @@ export function createLcdOnlyRender(renderer: THREE.WebGLRenderer, scene: THREE.
     const width = Math.min(size.x, Math.ceil((maxX + 1) / 2 * size.x) + 2) - x, height = Math.min(size.y, Math.ceil((maxY + 1) / 2 * size.y) + 2) - y;
     return width > 0 && height > 0 ? { x, y, width, height } : null;
   }
-  return { blocked, draw, screenRect, timing, blended: blended.map(mesh => mesh.name) };
+  return {
+    blocked, draw, screenRect, timing, blended: blended.map(mesh => mesh.name),
+    /** Whether the next full renders record a fingerprint; false while the pose moves. */
+    set record(value: boolean) { control.record = value; },
+  };
 }
 
 /**

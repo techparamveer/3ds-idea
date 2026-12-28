@@ -12,9 +12,9 @@
  * bit-identical to the last full render, not merely within `epsilon`: a damped
  * pose still creeping by less than `epsilon` would move the displays' depth,
  * and fragments behind the preserved depth would keep stale LCD texels.
- * Anything else that changes the picture without moving the pose must call
- * `invalidate()`, never `invalidateLcd()`, or it would not reach the canvas
- * until the pose moves.
+ * Anything else that changes the picture without moving the pose calls
+ * `invalidate()`, never `invalidateLcd()`. If one does not, the render-input
+ * fingerprint in lcd-only-render.ts still renders that frame in full.
  */
 export function createRenderSchedule(epsilon = 1e-6) {
   let presented: number[] | null = null;

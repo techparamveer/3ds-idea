@@ -33,7 +33,7 @@ import { createFlickDetector } from '@/os/flick-gesture';
 import { controlBoundsInBase, controlFromObject, isSilverPaintMaterial, resolveModelLayout, type ScreenPlacement, type DirectionalControlName, type ControlDirection } from './model-layout';
 import { installSourcePaintSurface } from './source-paint-surface';
 import { createConsoleFraming } from './framing';
-import { scheduleRaycastAcceleration } from './raycast-acceleration';
+import { scheduleRaycastAcceleration, type RaycastAccelerationSchedule } from './raycast-acceleration';
 import { ButtonMotion, buttonTravel } from './button-motion';
 import { createDirectionalRig, DirectionalMotion, DIRECTION_VECTOR, clampPad, padDirection, type PadVector } from './directional-motion';
 import { applicationCloseNeedsPaint, bootRevealNeedsPaint, bootTerminalIdentity, bootTerminalPublicationPending, browserRenderQuality, launchTerminalIdentity, launchTerminalPublicationPending, pixelRatioForViewport, screenPaintFps, shutdownTerminalIdentity, shutdownTerminalPublicationPending, type BootTerminalIdentity, type LaunchTerminalIdentity, type ShutdownTerminalIdentity } from './render-quality';
@@ -55,6 +55,8 @@ const FLICK_SETTLE_MS=400;
 const MOTION_SILENT_MS=1500;
 /** Touch has no hover feedback; a near miss this close selects a physical control. */
 const TOUCH_SLOP_PX=24;
+/** Hit-test hierarchy build time a hover may spend while raycasts are still brute force. */
+const HOVER_BUILD_MS=6;
 let nextBannerSession=0;
 export type ConsoleSceneOptions={
   /** Phone or tablet: start closed at the bottom of the viewport and open on a flick or tap. */
@@ -545,10 +547,13 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   // Hover only picks the cursor style, so it needs at most one hit per frame,
   // from the latest pointer position. Presses and releases flush a pending
   // hover first, so cursor writes happen in the same order as before.
-  let hoverPoint:{clientX:number;clientY:number}|undefined,hoverFrame:number|undefined;
+  let hoverPoint:{clientX:number;clientY:number}|undefined,hoverFrame:number|undefined,raycastAcceleration:RaycastAccelerationSchedule|undefined,raycastAccelerated=false;
   function hover(){
     if(hoverFrame!==undefined){cancelAnimationFrame(hoverFrame);hoverFrame=undefined;}
     const point=hoverPoint;hoverPoint=undefined;if(!point||drag||disposed)return;
+    // While the hierarchy is incomplete every hover pays for brute force, and on
+    // a slow device that leaves no idle time to build it; build a little here too.
+    if(raycastAcceleration&&!raycastAccelerated)raycastAccelerated=raycastAcceleration.advance(HOVER_BUILD_MS);
     const h=hit(point);host.style.cursor=h?(controlName(h.object)||h.object===touchScreen?'pointer':'grab'):'default';
   }
   function pointerDown(e:PointerEvent){
@@ -784,7 +789,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   topScreen.visible=touchScreen.visible=angle>12;
   renderFrame();started=true;
   // Exact hit-test acceleration, built in idle time after the first frame.
-  const raycastAcceleration=scheduleRaycastAcceleration(model);
+  raycastAcceleration=scheduleRaycastAcceleration(model);
   void raycastAcceleration.done.then(stats=>{if(!disposed)host.dataset.raycast=JSON.stringify({...stats,buildMs:+stats.buildMs.toFixed(1),longestSliceMs:+stats.longestSliceMs.toFixed(1)});});
   start=last=performance.now();
   // Starting the audio device costs ~70-90 ms on the main thread. Do it after
@@ -878,6 +883,6 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     window.addEventListener('keydown',shortcut,true);
     removeLcdDownload=()=>{captureAbort.abort();window.removeEventListener('keydown',shortcut,true);};
   }
-  const dispose=()=>{stopFlick?.();stopFlick=undefined;liveLcdRecorder?.dispose();removeLcdDownload();if(diagnostics){Reflect.deleteProperty(host,'screenCanvases');Reflect.deleteProperty(host,'captureNativeBanner');}if(lcdCapture)Reflect.deleteProperty(host,'captureScreensAt');state=releaseSystemInputs(state,performance.now()-start);effects.drain(false);effects.dispose();accessible.remove();audio.dispose();screens.dispose();soundRoom.dispose();cameraShoot.dispose();folderBanner.dispose();surfaceDisposed=true;disposed=true;if(surfaceSchedule!==undefined){if(window.cancelIdleCallback)window.cancelIdleCallback(surfaceSchedule);else clearTimeout(surfaceSchedule);}for(const remove of removeSurfaceHooks)remove();for(const texture of surfaceTextures)texture.dispose();cancelAnimationFrame(request);raycastAcceleration.cancel();if(hoverFrame!==undefined)cancelAnimationFrame(hoverFrame);observer.disconnect();renderer.domElement.removeEventListener('webglcontextlost',contextLost);renderer.domElement.removeEventListener('webglcontextrestored',contextRestored);host.removeEventListener('pointerdown',pointerDown);host.removeEventListener('pointermove',pointerMove);host.removeEventListener('pointerup',pointerUp);host.removeEventListener('pointercancel',pointerAbort);host.removeEventListener('lostpointercapture',pointerCancel);host.removeEventListener('keydown',keydown);host.removeEventListener('keyup',keyup);host.removeEventListener('blur',blur);host.removeEventListener('wheel',wheel);motionPreference.removeEventListener('change',motionChanged);document.removeEventListener('visibilitychange',visibilityChanged);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();}}});env.dispose();topTexture.dispose();bottomTexture.dispose();renderer.dispose();renderer.domElement.remove();};
+  const dispose=()=>{stopFlick?.();stopFlick=undefined;liveLcdRecorder?.dispose();removeLcdDownload();if(diagnostics){Reflect.deleteProperty(host,'screenCanvases');Reflect.deleteProperty(host,'captureNativeBanner');}if(lcdCapture)Reflect.deleteProperty(host,'captureScreensAt');state=releaseSystemInputs(state,performance.now()-start);effects.drain(false);effects.dispose();accessible.remove();audio.dispose();screens.dispose();soundRoom.dispose();cameraShoot.dispose();folderBanner.dispose();surfaceDisposed=true;disposed=true;if(surfaceSchedule!==undefined){if(window.cancelIdleCallback)window.cancelIdleCallback(surfaceSchedule);else clearTimeout(surfaceSchedule);}for(const remove of removeSurfaceHooks)remove();for(const texture of surfaceTextures)texture.dispose();cancelAnimationFrame(request);raycastAcceleration?.cancel();if(hoverFrame!==undefined)cancelAnimationFrame(hoverFrame);observer.disconnect();renderer.domElement.removeEventListener('webglcontextlost',contextLost);renderer.domElement.removeEventListener('webglcontextrestored',contextRestored);host.removeEventListener('pointerdown',pointerDown);host.removeEventListener('pointermove',pointerMove);host.removeEventListener('pointerup',pointerUp);host.removeEventListener('pointercancel',pointerAbort);host.removeEventListener('lostpointercapture',pointerCancel);host.removeEventListener('keydown',keydown);host.removeEventListener('keyup',keyup);host.removeEventListener('blur',blur);host.removeEventListener('wheel',wheel);motionPreference.removeEventListener('change',motionChanged);document.removeEventListener('visibilitychange',visibilityChanged);scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();}}});env.dispose();topTexture.dispose();bottomTexture.dispose();renderer.dispose();renderer.domElement.remove();};
   return {dispose,armFlickOpen,unlockAudio:()=>{void audio.unlock();}};
 }

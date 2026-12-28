@@ -262,53 +262,73 @@ export function accelerateMesh(mesh: Mesh): boolean {
 }
 
 export type RaycastAccelerationStats = { meshes: number; triangles: number; buildMs: number; longestSliceMs: number; slices: number };
-export type RaycastAccelerationSchedule = { cancel: () => void; readonly done: Promise<RaycastAccelerationStats> };
+export type RaycastAccelerationSchedule = {
+  /**
+   * Spends up to `budgetMs` building now. Hover calls this while it still pays
+   * for brute-force raycasts: those can leave no idle time at all on a slow
+   * device, and the build must not wait behind the very cost it removes.
+   * Returns true once every mesh is accelerated.
+   */
+  advance: (budgetMs: number) => boolean;
+  cancel: () => void;
+  readonly done: Promise<RaycastAccelerationStats>;
+};
 
 const SLICE_MS = 4;
+const triangleTotal = (mesh: Mesh) => (mesh.geometry.index ?? mesh.geometry.getAttribute('position'))?.count ?? 0;
 
 /**
  * Accelerates every plain mesh under `root` in idle time, a few milliseconds
  * at a time, so the build never holds a frame. Each mesh keeps the
- * brute-force loop until its own hierarchy is complete.
+ * brute-force loop until its own hierarchy is complete; the largest meshes,
+ * which cost brute force the most, go first.
  */
 export function scheduleRaycastAcceleration(root: Object3D): RaycastAccelerationSchedule {
   const meshes: Mesh[] = [];
   root.traverse(object => { if (plainMesh(object) && acceleratable(object)) meshes.push(object); });
+  meshes.sort((a, b) => triangleTotal(b) - triangleTotal(a));
   const idle = typeof window !== 'undefined' && window.requestIdleCallback ? window.requestIdleCallback.bind(window) : undefined;
   const cancelIdle = typeof window !== 'undefined' && window.cancelIdleCallback ? window.cancelIdleCallback.bind(window) : undefined;
   const stats: RaycastAccelerationStats = { meshes: 0, triangles: 0, buildMs: 0, longestSliceMs: 0, slices: 0 };
-  let cancelled = false, handle: number | undefined, finish: () => void = () => undefined;
+  let cancelled = false, complete = false, handle: number | undefined, finish: () => void = () => undefined;
   let building: { mesh: Mesh; steps: Generator<void, TriangleBvh | undefined> } | undefined;
   const later = (slice: (deadline?: IdleDeadline) => void) => idle ? idle(slice, { timeout: 1000 }) : setTimeout(slice, 16) as unknown as number;
+  const work = (budget: number) => {
+    if (cancelled || complete) return complete;
+    const t0 = performance.now();
+    do {
+      if (!building) {
+        const mesh = meshes.shift();
+        if (!mesh) break;
+        const existing = bvhs.get(mesh.geometry);
+        if (existing && current(existing, mesh)) { install(mesh); stats.meshes++; continue; }
+        building = { mesh, steps: triangleBvhSteps(mesh.geometry) };
+      }
+      const step = building.steps.next();
+      if (step.done) {
+        if (step.value && current(step.value, building.mesh)) { bvhs.set(building.mesh.geometry, step.value); install(building.mesh); stats.meshes++; stats.triangles += step.value.triangleCount; }
+        building = undefined;
+      }
+    } while (performance.now() - t0 < budget);
+    const ms = performance.now() - t0;
+    stats.buildMs += ms; stats.slices++; stats.longestSliceMs = Math.max(stats.longestSliceMs, ms);
+    if (!building && !meshes.length) {
+      complete = true;
+      if (handle !== undefined) { if (idle) cancelIdle?.(handle); else clearTimeout(handle); handle = undefined; }
+      finish();
+    }
+    return complete;
+  };
   const done = new Promise<RaycastAccelerationStats>(resolve => {
     finish = () => resolve(stats);
     const slice = (deadline?: IdleDeadline) => {
       handle = undefined;
-      if (cancelled) return;
-      const t0 = performance.now();
       // A timed-out idle callback reports no idle time; still make a little progress.
-      const budget = deadline && !deadline.didTimeout ? Math.min(SLICE_MS, deadline.timeRemaining() - 1) : SLICE_MS;
-      do {
-        if (!building) {
-          const mesh = meshes.shift();
-          if (!mesh) break;
-          const existing = bvhs.get(mesh.geometry);
-          if (existing && current(existing, mesh)) { install(mesh); stats.meshes++; continue; }
-          building = { mesh, steps: triangleBvhSteps(mesh.geometry) };
-        }
-        const step = building.steps.next();
-        if (step.done) {
-          if (step.value && current(step.value, building.mesh)) { bvhs.set(building.mesh.geometry, step.value); install(building.mesh); stats.meshes++; stats.triangles += step.value.triangleCount; }
-          building = undefined;
-        }
-      } while (performance.now() - t0 < budget);
-      const ms = performance.now() - t0;
-      stats.buildMs += ms; stats.slices++; stats.longestSliceMs = Math.max(stats.longestSliceMs, ms);
-      if (building || meshes.length) handle = later(slice); else finish();
+      if (!work(deadline && !deadline.didTimeout ? Math.min(SLICE_MS, deadline.timeRemaining() - 1) : SLICE_MS) && !cancelled) handle = later(slice);
     };
-    if (!meshes.length) finish(); else handle = later(slice);
+    if (!meshes.length) { complete = true; finish(); } else handle = later(slice);
   });
-  return { done, cancel() {
+  return { done, advance: work, cancel() {
     cancelled = true;
     if (handle !== undefined) { if (idle) cancelIdle?.(handle); else clearTimeout(handle); handle = undefined; }
     finish();

@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { accelerateMesh, raycastAccelerationSupported } from './raycast-acceleration.ts';
+import { accelerateMesh, raycastAccelerationSupported, scheduleRaycastAcceleration } from './raycast-acceleration.ts';
 import { createConsoleFraming } from './framing.ts';
 import { resolveModelLayout } from './model-layout.ts';
 import { MAX_LID_DEGREES, REST_YAW } from './motion.ts';
@@ -111,6 +111,22 @@ test('changed or deforming geometry falls back to the exact brute-force loop', (
   morphed.updateMorphTargets();
   assert.equal(accelerateMesh(morphed), false);
   assert.equal(accelerateMesh(new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())), false);
+});
+
+test('the scheduled build finishes through advance() alone and stays exact', async () => {
+  const root = new THREE.Group(), meshes = [new THREE.TorusKnotGeometry(1, .3, 200, 16), new THREE.SphereGeometry(1, 64, 32), new THREE.BoxGeometry()].map((geometry, i) => {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); mesh.position.x = 3 * i - 3; root.add(mesh); return mesh;
+  });
+  root.updateMatrixWorld(true);
+  const raycaster = new THREE.Raycaster(), run = () => { const hits = []; for (let x = -5; x <= 5; x += .05) { raycaster.ray.set(new THREE.Vector3(x, .1, 5), new THREE.Vector3(0, 0, -1)); hits.push(describe(raycaster.intersectObject(root, true))); } return hits; };
+  const expected = run();
+  const schedule = scheduleRaycastAcceleration(root);
+  let rounds = 0;
+  while (!schedule.advance(1)) { rounds++; assert.deepStrictEqual(run(), expected, `round ${rounds}`); }
+  assert.ok(rounds > 1, 'the build is spread over several advances');
+  for (const mesh of meshes) assert.ok(Object.hasOwn(mesh, '_computeIntersections'), mesh.geometry.type);
+  assert.equal((await schedule.done).meshes, 3);
+  assert.deepStrictEqual(run(), expected);
 });
 
 // The delivered console model, with its textures removed (Node cannot decode

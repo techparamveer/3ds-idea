@@ -630,16 +630,20 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     return sample;
   }
   // Frames where only the LCD textures changed redraw just the displays over
-  // the preserved frame. Once per scene, after 30 such frames, the displays'
-  // screen area of one is compared with a full render; a browser or driver that
-  // does not keep every MSAA sample and depth value turns the path off.
-  // Diagnostics also compare whole frames: on request
+  // the preserved frame. lcdOnlyRender.blocked() also compares a fingerprint of
+  // every other render input with the last full render, so a change that missed
+  // schedule.invalidate() still renders in full. Once per scene, after 30 such
+  // frames, the displays' screen area of one is compared with a full render; a
+  // browser or driver that does not keep every MSAA sample and depth value
+  // turns the path off. Diagnostics also compare whole frames: on request
   // (canvas.verifyLcdOnlyRender()), and every 5 s in development.
-  const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,selfTest:'pending' as 'pending'|'passed'|'failed',selfTestResult:null as ReturnType<typeof compareLcdOnlyRender>|null,checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
+  const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,blocked:{} as Record<string,number>,fingerprint:lcdOnlyRender.timing,selfTest:'pending' as 'pending'|'passed'|'failed',selfTestResult:null as ReturnType<typeof compareLcdOnlyRender>|null,checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
   const lcdOnlyCheckWaiters:((result:ReturnType<typeof compareLcdOnlyRender>)=>void)[]=[];let lastLcdOnlyCheck=performance.now();
   /** Returns whether only the displays were redrawn. */
   function drawConsole(lcdOnly:boolean){
-    if(lcdOnly&&lcdOnlyStats.selfTest!=='failed'&&lcdOnlyRender.exact()){
+    const block=lcdOnly&&lcdOnlyStats.selfTest!=='failed'?lcdOnlyRender.blocked():'off';
+    if(lcdOnly&&block&&block!=='off')lcdOnlyStats.blocked[block]=(lcdOnlyStats.blocked[block]??0)+1;
+    if(lcdOnly&&!block){
       const rect=lcdOnlyStats.selfTest==='pending'&&lcdOnlyStats.lcdOnly>=30?lcdOnlyRender.screenRect():null;
       if(rect){
         const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera),rect);

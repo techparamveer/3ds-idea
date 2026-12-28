@@ -13,9 +13,15 @@
 //  - detects: a non-LCD material change drawn LCD-only must differ from a full
 //    render (what the diagnostics and the one-time self-test rely on);
 //  - gates: a display below the floor plane, or any other transparent mesh,
-//    makes exact() false.
+//    blocks LCD-only frames;
+//  - fail-safe: with only an LCD texture changed, blocked() is null; any other
+//    change made without telling the schedule (a material colour, emissive,
+//    visibility, a light, a position without updated matrices, a non-LCD
+//    texture, a render-target texture redrawn) or anything else writing the
+//    canvas (a resize, another render or clear) blocks it until a full render.
 //
-// Usage: node scripts/test-lcd-only-render.mjs [--chromium PATH]
+// Usage: node scripts/test-lcd-only-render.mjs [--chromium PATH] [--angle metal|gl|swiftshader]
+//
 import { createServer } from 'node:http';
 import { access, readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -86,19 +92,48 @@ window.run = async () => {
   const result = {};
   full(); await frame(); full(); await frame();
   const before = readRect();
-  for (let seed = 1; seed <= 4; seed++) { paint(seed); textures.forEach(t => { t.needsUpdate = true; }); result.exactBeforeDraw = lcdOnly.exact(); lcdOnly.draw(); await frame(); }
+  result.blockedOpen = [];
+  for (let seed = 1; seed <= 4; seed++) { paint(seed); textures.forEach(t => { t.needsUpdate = true; }); result.blockedOpen.push(lcdOnly.blocked()); lcdOnly.draw(); await frame(); }
   let changed = 0; const after = readRect(); for (let i = 0; i < after.length; i++) if (after[i] !== before[i]) changed++;
   result.lcdPixelsChanged = changed;
   paint(5); textures.forEach(t => { t.needsUpdate = true; });
   result.exact = compareLcdOnlyRender(renderer, lcdOnly.draw, full); await frame();
   result.exactRect = compareLcdOnlyRender(renderer, lcdOnly.draw, full, lcdOnly.screenRect()); await frame();
-  occluder.material.color.set(0xaa2200);
-  result.frozenChange = compareLcdOnlyRender(renderer, lcdOnly.draw, full); await frame();
-  displays[1].position.y = -.3; scene.updateMatrixWorld(true); result.exactBelowFloor = lcdOnly.exact(); displays[1].position.y = .07; scene.updateMatrixWorld(true);
-  result.exactRestored = lcdOnly.exact();
+  // Each change below is made without any schedule call; blocked() must see it.
+  const rt = new THREE.WebGLRenderTarget(4, 4); const decal = new THREE.Mesh(new THREE.PlaneGeometry(.1, .1), new THREE.MeshBasicMaterial({ map: rt.texture })); decal.position.set(.6, .1, -.3); scene.add(decal);
+  const plainCanvas = document.createElement('canvas'); plainCanvas.width = plainCanvas.height = 4; const plain = new THREE.CanvasTexture(plainCanvas); body.material.map = plain; body.material.needsUpdate = true;
+  scene.updateMatrixWorld(true); full(); await frame();
+  const other = new THREE.Scene();
+  const cases = {
+    'material colour': () => occluder.material.color.set(0xaa2200),
+    'display brightness': () => { displays[0].material.emissiveIntensity = .5; },
+    'visibility': () => { occluder.visible = false; },
+    'light intensity': () => { key.intensity = 1.1; },
+    'position, matrices not updated': () => { body.position.x = .01; },
+    'non-LCD texture upload': () => { plain.needsUpdate = true; },
+    'render-target texture redrawn': () => { renderer.setRenderTarget(rt); renderer.render(other, camera); renderer.setRenderTarget(null); },
+    'same-size setSize': () => renderer.setSize(640, 480),
+    'another scene rendered to the canvas': () => renderer.render(other, camera),
+    'canvas cleared': () => renderer.clear(),
+  };
+  result.cases = {};
+  for (const [name, change] of Object.entries(cases)) {
+    paint(9); textures.forEach(t => { t.needsUpdate = true; });
+    const ready = lcdOnly.blocked();
+    change();
+    const seen = lcdOnly.blocked();
+    full(); await frame();
+    result.cases[name] = { ready, seen, afterFull: lcdOnly.blocked() };
+  }
+  occluder.visible = true; full(); await frame();
+  result.frozenChange = (() => { occluder.material.color.set(0x22aa00); return compareLcdOnlyRender(renderer, lcdOnly.draw, full); })(); await frame();
+  displays[1].position.y = -.3; scene.updateMatrixWorld(true); result.belowFloor = lcdOnly.blocked(); displays[1].position.y = .07; scene.updateMatrixWorld(true);
+  full(); result.restored = lcdOnly.blocked();
+  result.timing = { ...lcdOnly.timing };
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), new THREE.MeshStandardMaterial({ transparent: true, opacity: .5 })); scene.add(glass);
-  result.blendedGate = createLcdOnlyRender(renderer, scene, camera, displays, floor).exact();
+  result.blendedGate = createLcdOnlyRender(renderer, scene, camera, displays, floor).blocked();
   result.attributes = renderer.getContext().getContextAttributes();
+  result.renderer = (() => { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); })();
   return result;
 };
 if (renderer) window.ready = true;
@@ -115,7 +150,8 @@ const server = createServer(async (req, res) => {
   res.writeHead(404).end();
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const browser = await launchChromium(chromium);
+const angleFlag = args.indexOf('--angle');
+const browser = await launchChromium(chromium, angleFlag >= 0 ? [`--use-angle=${args[angleFlag + 1]}`] : []);
 const failures = [];
 try {
   const session = await CdpSession.openPage(browser.port);
@@ -126,14 +162,16 @@ try {
   if (ready !== true) throw new Error(`test page: ${ready}`);
   const r = await session.evaluate('run()');
   const check = (ok, label, detail) => { if (!ok) failures.push(label); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}: ${detail}`); };
-  console.log(`LCD-only redraw (src/scene/lcd-only-render.ts), antialias ${r.attributes.antialias}, preserveDrawingBuffer ${r.attributes.preserveDrawingBuffer}`);
-  check(r.exactBeforeDraw === true, 'exact() for the open pose', String(r.exactBeforeDraw));
+  console.log(`LCD-only redraw (src/scene/lcd-only-render.ts) on ${r.renderer}, antialias ${r.attributes.antialias}, preserveDrawingBuffer ${r.attributes.preserveDrawingBuffer}`);
+  check(r.blockedOpen.every(b => b === null), 'LCD-only allowed for the open pose with only LCD textures changed', JSON.stringify(r.blockedOpen));
   check(r.lcdPixelsChanged > 1000, 'LCD-only frames changed the display pixels', `${r.lcdPixelsChanged} bytes`);
   check(r.exact.differing === 0, 'after 5 LCD-only frames, whole frame equals a full render', `${r.exact.differing} px differ (max ${r.exact.maxDelta}) of ${r.exact.width}x${r.exact.height}`);
   check(r.exactRect.differing === 0, 'display rectangle equals a full render', `${r.exactRect.differing} px differ of ${r.exactRect.width}x${r.exactRect.height}`);
-  check(r.frozenChange.differing > 0, 'a non-LCD change drawn LCD-only is detected', `${r.frozenChange.differing} px differ (max ${r.frozenChange.maxDelta})`);
-  check(r.exactBelowFloor === false && r.exactRestored === true, 'a display below the floor plane renders in full', `below ${r.exactBelowFloor}, restored ${r.exactRestored}`);
-  check(r.blendedGate === false, 'another transparent mesh renders in full', String(r.blendedGate));
+  for (const [name, c] of Object.entries(r.cases)) check(c.ready === null && c.seen !== null && c.afterFull === null, `fail-safe: ${name}`, `before ${c.ready}, after change ${c.seen}, after a full render ${c.afterFull}`);
+  check(r.frozenChange.differing > 0, 'a non-LCD change drawn LCD-only anyway differs (what the self-test catches)', `${r.frozenChange.differing} px differ (max ${r.frozenChange.maxDelta})`);
+  check(r.belowFloor === 'floor' && r.restored === null, 'a display below the floor plane renders in full', `below ${r.belowFloor}, restored ${r.restored}`);
+  check(r.blendedGate === 'blended', 'another transparent mesh renders in full', String(r.blendedGate));
+  console.log(`  fingerprint: ${r.timing.values} values, ${(r.timing.totalMs / r.timing.captures * 1000).toFixed(0)} us mean, ${(r.timing.maxMs * 1000).toFixed(0)} us max over ${r.timing.captures} captures`);
   await session.close();
 } finally {
   await browser.close().catch(() => {}); server.close();

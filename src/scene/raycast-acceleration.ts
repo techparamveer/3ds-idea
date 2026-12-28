@@ -58,7 +58,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   const raw = !('isInterleavedBufferAttribute' in position && position.isInterleavedBufferAttribute) && !position.normalized && position.itemSize >= 3 ? position.array : undefined;
   const stride = position.itemSize, indices = index?.array;
   for (let t = 0; t < triangleCount; t++) {
-    if ((t & 8191) === 8191) yield;
+    if ((t & 2047) === 2047) yield;
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let k = 0; k < 3; k++) {
       const v = indices ? indices[3 * t + k] : 3 * t + k;
@@ -75,8 +75,10 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
     triBounds[o] = minX; triBounds[o + 1] = minY; triBounds[o + 2] = minZ; triBounds[o + 3] = maxX; triBounds[o + 4] = maxY; triBounds[o + 5] = maxZ;
     centroid[3 * t] = (minX + maxX) / 2; centroid[3 * t + 1] = (minY + maxY) / 2; centroid[3 * t + 2] = (minZ + maxZ) / 2;
   }
+  yield;
   const triangles = new Uint32Array(triangleCount);
   for (let t = 0; t < triangleCount; t++) triangles[t] = t;
+  yield;
   let first = new Int32Array(Math.max(1, 4 * Math.ceil(triangleCount / LEAF_TRIANGLES))), second = new Int32Array(first.length), nodes = 0;
   const node = () => {
     if (nodes === first.length) {
@@ -90,7 +92,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   let work = 0;
   while (ranges.length) {
     const end = ranges.pop()!, start = ranges.pop()!, current = ranges.pop()!, count = end - start;
-    if ((work += count) > 65536) { work = 0; yield; }
+    if ((work += count) > 16384) { work = 0; yield; }
     let split = -1;
     if (count > LEAF_TRIANGLES) {
       let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -119,7 +121,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   // every child's box before its parent needs it.
   const bounds = new Float64Array(nodes * 6);
   for (let n = nodes - 1; n >= 0; n--) {
-    if ((n & 16383) === 0) yield;
+    if ((n & 4095) === 0) yield;
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const s = second[n];
     if (s >= 0) {
@@ -145,7 +147,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   for (let k = 0; k < 6 && nodes; k++) extent = Math.max(extent, Math.abs(bounds[k]));
   if (nodes) extent = Math.max(extent, bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
   const pad = extent * 1e-6;
-  for (let k = 0; k < bounds.length; k++) bounds[k] += k % 6 < 3 ? -pad : pad;
+  for (let k = 0; k < bounds.length; k++) { if ((k & 32767) === 32767) yield; bounds[k] += k % 6 < 3 ? -pad : pad; }
   return { triangleCount, bounds, first: first.slice(0, nodes), second: second.slice(0, nodes), triangles,
     index, indexVersion: index ? index.version : 0, position, positionVersion: version(position) };
 }

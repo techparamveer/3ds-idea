@@ -67,7 +67,8 @@ export function drawNativeHealthFrame(renderer:NativeLayoutRenderer,top:CanvasRe
   const message=(label:string)=>nativeMessageOverride(renderer.packs['health-messages'],'safe_msbt_LZ',label,'');
   let okay=true;
   const draw=(ctx:CanvasRenderingContext2D,pack:string,layout:string,opts:Parameters<NativeLayoutRenderer['draw']>[3]={})=>{okay=renderer.draw(ctx,pack,layout,opts)&&okay;};
-  draw(top,'health-bg','Bg_U_00',{bindings:[{name:'Bg_U_00_TopLoop',frame:healthTopLoopFrame(typeof view.data?.healthElapsedMs==='number'?view.data.healthElapsedMs:0,options.reducedMotion)}],overrides:{TextBoxTitle_00:message('title')}});
+  // The twenty rotating safe_00_* panes are projected back to back; no clip is inherited here.
+  draw(top,'health-bg','Bg_U_00',{shareProjectedReadback:true,bindings:[{name:'Bg_U_00_TopLoop',frame:healthTopLoopFrame(typeof view.data?.healthElapsedMs==='number'?view.data.healthElapsedMs:0,options.reducedMotion)}],overrides:{TextBoxTitle_00:message('title')}});
   draw(top,'health-common','CmnFade_U_00',{bindings:[{name:'CmnFade_U_00_SceneIn',frame:options.healthEntryFrame??20}]});
   draw(bottom,'health-bg','Bg_D_00');
   if(view.screen==='main'){
@@ -89,7 +90,7 @@ export function drawNativeHealthFrame(renderer:NativeLayoutRenderer,top:CanvasRe
     for(let i=0;i<5;i++){const icon=layout.warnings[i];overrides['SafeIcon_0'+(i+1)]=icon?{visible:true,translation:[icon.x,icon.y,0]}:{visible:false};}
     draw(bottom,'health-pages','SafeText_D_00',{bindings:[{name:'SafeText_D_00_SceneIn',frame:20}],overrides,attachments:{
       TextArea_00:alpha=>paintArticle(bottom,font,articleGlyphs,material,alpha),
-      N_SlideBar_00:()=>draw(bottom,'health-slidebar','SlideBar',{pictureSampling:'lcd',bindings:[{name:'SlideBar_Select',frame:article.selectFrame}],
+      N_SlideBar_00:()=>draw(bottom,'health-slidebar','SlideBar',{pictureSampling:'lcd',shareProjectedReadback:true,bindings:[{name:'SlideBar_Select',frame:article.selectFrame}],
         overrides:{...slideBarSizes,B_Slide_00:{size:[24,22],translation:[0,article.thumbY,0]},N_Slide_00:{visible:true,translation:[0,article.thumbY,0]}}}),
     }});
     draw(bottom,'health-back','BtmBtn_White',{textSampling:'lcd',textCoverageAdaptation:'azahar-12p4-fit',bindings:[{name:'BtmBtn_White_SceneIn',frame:20}],overrides:{T_BtnB_00:message('back'),T_BtnF_00:message('back')}});

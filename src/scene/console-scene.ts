@@ -40,7 +40,7 @@ import { bootRevealFrame, isAppletOpen } from '@/os/system-transitions';
 import { applicationCloseAllowsInput, applicationCloseNeedsReadyScreen } from './application-close-input';
 import { PACKED_MODEL_URL } from './model-delivery';
 import { createRenderSchedule } from './render-schedule';
-import { trackModelImages, uploadModelTextures, type ModelImages } from './texture-upload';
+import { trackModelImages, uploadModelTextures } from './texture-upload';
 import { healthTopLoopFrame } from '@/os/stock-health-scroll';
 import { cameraTextProbeEnabled, captureAtHealthFrame, encodeNativeLcdPair, lcdCaptureEnabled, lcdHomeHudSample, lcdDownloadPayload, lcdDownloadRequest } from './lcd-capture';
 import { mountLiveLcdRecorder } from './live-lcd-recorder';
@@ -105,8 +105,8 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   // A setup throw before that await must not leave the rejection unhandled.
   const modelTexturesResident=uploadModelTextures(renderer,model);modelTexturesResident.catch(()=>undefined);
   // Decoded images are released after the first frame; a lost context decodes them again.
-  const modelImagesTracked=trackModelImages(renderer,model,gltf.parser).catch(error=>{console.warn('Model images stay decoded; their bytes are unavailable.',error);return undefined;});
-  let modelImages:ModelImages|undefined;
+  // A restored context gets them back by loading the same immutable, HTTP-cached model again.
+  const modelImages=trackModelImages(renderer,model,gltf.parser,()=>new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(modelUrl));
   let runtimeNotice:string|null=null,storage:FirmwareStorage|undefined,state=createPortfolioState();
   let legacyPreferences:string|null=null;try{legacyPreferences=localStorage.getItem(STORAGE_KEY);}catch{}
   const soundRoom=createSoundRoom(renderer);
@@ -620,17 +620,16 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   // and upload before the restored context draws; until then draw nothing.
   let modelImagesRestoring=false,modelImagesGeneration=0;
   const restoreModelImages=()=>{
-    if(!modelImages)return;
     const generation=++modelImagesGeneration;modelImagesRestoring=true;host.dataset.modelImages='restoring';
-    modelImages.restore().then(()=>uploadModelTextures(renderer,model)).then(()=>{
+    (modelImages.released?modelImages.restore():Promise.resolve()).then(()=>uploadModelTextures(renderer,model)).then(uploaded=>{
       if(disposed||generation!==modelImagesGeneration||renderer.getContext().isContextLost())return;
-      modelImagesRestoring=false;host.dataset.modelImages=`released:${modelImages?.release()}`;schedule.invalidate();
+      modelImagesRestoring=false;host.dataset.modelImages=`released:${modelImages.release(uploaded)}`;schedule.invalidate();
     },error=>{
       if(disposed||generation!==modelImagesGeneration)return;
       host.dataset.modelImages='failed';console.error('The console model could not be restored after a lost GL context.',error);onFailure?.(error);
     });
   };
-  const contextLost=(event:Event)=>{liveLcdRecorder?.unavailable('context-lost');event.preventDefault();resetTerminalPublications();schedule.invalidate();if(modelImages?.released)void modelImages.restore().catch(()=>undefined);};
+  const contextLost=(event:Event)=>{liveLcdRecorder?.unavailable('context-lost');event.preventDefault();resetTerminalPublications();schedule.invalidate();if(modelImages.released)void modelImages.restore().catch(()=>undefined);};
   const contextRestored=()=>{resetTerminalPublications();schedule.invalidate();renderer.shadowMap.needsUpdate=true;restoreModelImages();};
   renderer.domElement.addEventListener('webglcontextlost',contextLost);renderer.domElement.addEventListener('webglcontextrestored',contextRestored);
   host.addEventListener('pointerdown',pointerDown);host.addEventListener('pointermove',pointerMove);host.addEventListener('pointerup',pointerUp);host.addEventListener('pointercancel',pointerAbort);host.addEventListener('lostpointercapture',pointerCancel);host.addEventListener('keydown',keydown);host.addEventListener('keyup',keyup);host.addEventListener('blur',blur);host.addEventListener('wheel',wheel,{passive:false});motionPreference.addEventListener('change',motionChanged);document.addEventListener('visibilitychange',visibilityChanged);
@@ -783,8 +782,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   topScreen.visible=touchScreen.visible=angle>12;
   scene.updateMatrixWorld(true);
   fitConsole({margin:framingMargin,bottomAnchor:frameAnchor});
-  await modelTexturesResident;
-  modelImages=await modelImagesTracked;
+  const uploadedModelTextures=await modelTexturesResident;
   renderer.initTexture(topTexture);renderer.initTexture(bottomTexture);
   // compileAsync skips invisible objects. The LCD planes appear as the lid opens,
   // so compile their programs now rather than stalling the opening.
@@ -793,7 +791,8 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   topScreen.visible=touchScreen.visible=angle>12;
   renderFrame();started=true;
   // Every texture the first frame sampled is now on the GPU.
-  if(modelImages)host.dataset.modelImages=`released:${modelImages.release()}`;
+  // A context restored during startup re-uploads and releases on its own.
+  if(!modelImagesRestoring)host.dataset.modelImages=`released:${modelImages.release(uploadedModelTextures)}`;
   start=last=performance.now();
   // Starting the audio device costs ~70-90 ms on the main thread. Do it after
   // the opening, while idle, rather than inside the first key or pointer event.

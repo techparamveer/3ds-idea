@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import type { GLTFParser } from 'three/addons/loaders/GLTFLoader.js';
+import type { GLTF, GLTFParser } from 'three/addons/loaders/GLTFLoader.js';
 
 /** Uploads every texture the visible model samples, one texture per task, and
  * resolves once all are resident. The first render then has nothing left to
  * upload, and network and decode callbacks run between the uploads instead of
  * waiting behind one long task. Uploading early changes no pixels: it is the
- * same `initTexture` path the first render would take. */
-export async function uploadModelTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D) {
+ * same `initTexture` path the first render would take. Returns the textures
+ * it uploaded. */
+export async function uploadModelTextures(renderer: THREE.WebGLRenderer, root: THREE.Object3D): Promise<ReadonlySet<THREE.Texture>> {
   const textures = new Set<THREE.Texture>();
   root.traverseVisible(object => {
     if (!(object instanceof THREE.Mesh)) return;
@@ -18,43 +19,39 @@ export async function uploadModelTextures(renderer: THREE.WebGLRenderer, root: T
     renderer.initTexture(texture);
     await yieldToMain();
   }
+  return textures;
 }
 
 /** Decoded glTF images, dropped once the GPU holds every texture that samples them. */
 export type ModelImages = {
-  /** Closes each decoded image whose textures are all resident; returns how many. */
-  release: () => number;
-  /** Decodes the released images the model still samples. Await it before drawing in a restored context. */
+  /** Closes each decoded image whose every model texture is in `uploaded`; returns how many. */
+  release: (uploaded: ReadonlySet<THREE.Texture>) => number;
+  /** Reloads the model and puts its freshly decoded images back. Await it before drawing in a restored context. */
   restore: () => Promise<void>;
   /** Images currently released. */
   readonly released: number;
 };
 
-type ParserImages = {
-  json: { images?: { bufferView?: number; mimeType?: string }[] };
-  sourceCache: Record<string, Promise<THREE.Texture>>;
-  textureLoader: { options?: ImageBitmapOptions };
-};
-
 /**
  * three keeps each decoded ImageBitmap in `texture.source.data` after upload
  * and reads it again only to upload into a new GL context. The packed model's
- * 30 images decode to ~805 MB of RGBA in the renderer process. Keep only their
- * encoded bytes (~8 MB, in blob storage) so a restored context can decode them
- * again, with GLTFLoader's own ImageBitmap options, before its next frame.
+ * 30 images decode to ~805 MB of RGBA in the renderer process. Release them
+ * once uploaded. A restored context gets them back from `reload`, which loads
+ * the same (immutable, HTTP-cached) model again; images are matched by glTF
+ * texture index through the public `parser.associations`.
  */
-export async function trackModelImages(renderer: THREE.WebGLRenderer, root: THREE.Object3D, parser: GLTFParser): Promise<ModelImages> {
-  const { encoded, decodeOptions } = await encodedImages(parser);
+export function trackModelImages(renderer: THREE.WebGLRenderer, root: THREE.Object3D, parser: GLTFParser, reload: () => Promise<GLTF>): ModelImages {
+  const indexBySource = textureIndexBySource(parser);
   const released = new Set<THREE.Source<unknown>>();
   let restoring: Promise<void> | undefined;
-  /** Every model texture by image, including hidden meshes and clones with other sampler settings. */
+  /** Every model texture by decoded image, including hidden meshes and clones with other settings. */
   const users = () => {
     const bySource = new Map<THREE.Source<unknown>, Set<THREE.Texture>>();
     root.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) {
-          if (!(value instanceof THREE.Texture) || !encoded.has(value.source)) continue;
+          if (!(value instanceof THREE.Texture) || !indexBySource.has(value.source)) continue;
           const textures = bySource.get(value.source) ?? new Set();
           bySource.set(value.source, textures.add(value));
         }
@@ -62,19 +59,15 @@ export async function trackModelImages(renderer: THREE.WebGLRenderer, root: THRE
     });
     return bySource;
   };
-  const resident = (texture: THREE.Texture) => {
-    const properties = renderer.properties.get(texture) as { __webglTexture?: WebGLTexture; __version?: number };
-    return properties.__webglTexture !== undefined && properties.__version === texture.version;
-  };
   return {
     get released() { return released.size; },
-    release() {
+    release(uploaded) {
       if (restoring || renderer.getContext().isContextLost()) return 0;
       let count = 0;
       for (const [source, textures] of users()) {
         const image = source.data;
-        // A texture not yet drawn needs its own upload, so its image stays decoded.
-        if (!(image instanceof ImageBitmap) || ![...textures].every(resident)) continue;
+        // A texture that was never uploaded (a hidden mesh) needs the image later.
+        if (!(image instanceof ImageBitmap) || ![...textures].every(texture => uploaded.has(texture))) continue;
         // An unexpected upload from this placeholder throws rather than drawing black.
         source.data = { width: image.width, height: image.height, released: true };
         image.close();
@@ -84,29 +77,34 @@ export async function trackModelImages(renderer: THREE.WebGLRenderer, root: THRE
       return count;
     },
     restore() {
-      restoring ??= Promise.all([...users().keys()].filter(source => released.has(source)).map(async source => {
-        source.data = await createImageBitmap(encoded.get(source)!, decodeOptions);
-        released.delete(source);
-      })).then(() => undefined).finally(() => { restoring = undefined; });
+      restoring ??= reload().then(gltf => {
+        const fresh = new Map<number, ImageBitmap>();
+        for (const [source, index] of textureIndexBySource(gltf.parser)) if (source.data instanceof ImageBitmap) fresh.set(index, source.data);
+        const needed = [...users().keys()].filter(source => released.has(source));
+        const missing = needed.filter(source => !fresh.has(indexBySource.get(source)!));
+        if (missing.length) {
+          for (const image of fresh.values()) image.close();
+          throw new Error(`The reloaded model lacks ${missing.length} of its released images.`);
+        }
+        const used = new Set<ImageBitmap>();
+        for (const source of needed) {
+          const image = fresh.get(indexBySource.get(source)!)!;
+          source.data = image; used.add(image); released.delete(source);
+        }
+        for (const image of fresh.values()) if (!used.has(image)) image.close();
+      }).finally(() => { restoring = undefined; });
       return restoring;
     },
   };
 }
 
-/** A separate scope, so the returned closures cannot keep the parser and its buffers alive. */
-async function encodedImages(parser: GLTFParser) {
-  const { json, sourceCache, textureLoader } = parser as unknown as ParserImages;
-  // GLTFLoader's ImageBitmapLoader adds colorSpaceConversion to every decode.
-  const decodeOptions: ImageBitmapOptions = { ...textureLoader.options, colorSpaceConversion: 'none' };
-  const encoded = new Map<THREE.Source<unknown>, Blob>();
-  await Promise.all(Object.entries(sourceCache).map(async ([index, loaded]) => {
-    const definition = json.images?.[Number(index)];
-    const texture = await loaded.catch(() => null);
-    if (!texture || !(texture.source.data instanceof ImageBitmap) || definition?.bufferView === undefined) return;
-    const bytes: ArrayBuffer = await parser.getDependency('bufferView', definition.bufferView);
-    encoded.set(texture.source, new Blob([bytes], { type: definition.mimeType }));
-  }));
-  return { encoded, decodeOptions };
+/** glTF texture index for each decoded image, from the parser's public associations. A separate scope, so nothing keeps the parser alive. */
+function textureIndexBySource(parser: GLTFParser) {
+  const indexBySource = new Map<THREE.Source<unknown>, number>();
+  for (const [object, reference] of parser.associations) {
+    if (object instanceof THREE.Texture && reference.textures !== undefined && object.source.data instanceof ImageBitmap && !indexBySource.has(object.source)) indexBySource.set(object.source, reference.textures);
+  }
+  return indexBySource;
 }
 
 // setTimeout(0) is clamped to 4 ms once nested, which adds up over ~30 textures.

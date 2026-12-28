@@ -52,13 +52,17 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   const elements = index ? index.count : position.count;
   if (elements % 3 !== 0) return undefined;
   const triangleCount = elements / 3;
-  const triBounds = new Float32Array(triangleCount * 6), centroid = new Float32Array(triangleCount * 3);
+  // Each step stays short even before the code is optimized (first mesh, slow CPU).
+  const triBounds = new Float32Array(triangleCount * 6);
+  yield;
+  const centroid = new Float32Array(triangleCount * 3);
+  yield;
   // Plain float positions and indices are read straight from their arrays;
   // anything else (interleaved, normalized) goes through the attribute accessors.
   const raw = !('isInterleavedBufferAttribute' in position && position.isInterleavedBufferAttribute) && !position.normalized && position.itemSize >= 3 ? position.array : undefined;
   const stride = position.itemSize, indices = index?.array;
   for (let t = 0; t < triangleCount; t++) {
-    if ((t & 2047) === 2047) yield;
+    if ((t & 511) === 511) yield;
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let k = 0; k < 3; k++) {
       const v = indices ? indices[3 * t + k] : 3 * t + k;
@@ -92,11 +96,13 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   let work = 0;
   while (ranges.length) {
     const end = ranges.pop()!, start = ranges.pop()!, current = ranges.pop()!, count = end - start;
-    if ((work += count) > 16384) { work = 0; yield; }
+    if ((work += count) > 4096) { work = 0; yield; }
     let split = -1;
     if (count > LEAF_TRIANGLES) {
       let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
       for (let i = start; i < end; i++) {
+        // Ranges near the root span most of the mesh; keep each step short.
+        if (((i - start) & 4095) === 4095) yield;
         const o = 3 * triangles[i], x = centroid[o], y = centroid[o + 1], z = centroid[o + 2];
         if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
       }
@@ -104,8 +110,9 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
       const axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2, span = axis === 0 ? sx : axis === 1 ? sy : sz;
       if (span > 0) {
         const middle = (axis === 0 ? minX : axis === 1 ? minY : minZ) + span / 2;
-        let i = start, j = end - 1;
+        let i = start, j = end - 1, steps = 0;
         while (i <= j) {
+          if ((++steps & 4095) === 0) yield;
           if (centroid[3 * triangles[i] + axis] < middle) i++;
           else { const swap = triangles[i]; triangles[i] = triangles[j]; triangles[j] = swap; j--; }
         }
@@ -121,7 +128,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   // every child's box before its parent needs it.
   const bounds = new Float64Array(nodes * 6);
   for (let n = nodes - 1; n >= 0; n--) {
-    if ((n & 4095) === 0) yield;
+    if ((n & 1023) === 0) yield;
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const s = second[n];
     if (s >= 0) {
@@ -147,7 +154,7 @@ export function* triangleBvhSteps(geometry: BufferGeometry): Generator<void, Tri
   for (let k = 0; k < 6 && nodes; k++) extent = Math.max(extent, Math.abs(bounds[k]));
   if (nodes) extent = Math.max(extent, bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]);
   const pad = extent * 1e-6;
-  for (let k = 0; k < bounds.length; k++) { if ((k & 32767) === 32767) yield; bounds[k] += k % 6 < 3 ? -pad : pad; }
+  for (let k = 0; k < bounds.length; k++) { if ((k & 8191) === 8191) yield; bounds[k] += k % 6 < 3 ? -pad : pad; }
   return { triangleCount, bounds, first: first.slice(0, nodes), second: second.slice(0, nodes), triangles,
     index, indexVersion: index ? index.version : 0, position, positionVersion: version(position) };
 }

@@ -89,6 +89,7 @@ when a mistake class gets a guard; change the check, not the rule, to relax it.
 | Rule | Enforcer | Caught |
 | --- | --- | --- |
 | LCD canvases reach the console meshes only through `createLcdDisplayTexture` / `createLcdDisplayMaterial` in `src/scene/lcd-display.ts`. `NearestFilter` is for 1:1 native rasters only. Capture keeps reading the 2D canvases. | `scripts/check-lcd-display.mjs` (prebuild, `npm run check:lcd-display`); GPU behaviour test `npm run test:lcd-display` (`--sampler legacy` must fail) | `4ee6362`: nearest mag filter gave uneven, jagged LCD pixels at non-integer scales |
+| An LCD-only frame (only the two displays redrawn over the preserved frame) happens only while `createLcdOnlyRender`'s fingerprint of every other render input equals the last full render, and nothing else wrote the canvas. Non-LCD changes still call `schedule.invalidate()`; only LCD texture paints call `schedule.invalidateLcd()`. | `src/scene/lcd-only-render.ts` fingerprint (fail-safe: a missed `invalidate()` still renders in full); GPU test `npm run test:lcd-only-render` (also `--angle swiftshader`); production one-time self-test falls back to full renders; development 5 s whole-frame check (`console.error`); `canvas.verifyLcdOnlyRender()` with `?lcdCapture=1` | 10WH LCD-only redraw: a damped pose creeping below the schedule epsilon kept stale LCD texels behind the preserved depth |
 
 ## Long-lived lanes and worktrees
 

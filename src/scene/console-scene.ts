@@ -42,6 +42,7 @@ import { PACKED_MODEL_URL } from './model-delivery';
 import { createRenderSchedule } from './render-schedule';
 import { uploadModelTextures } from './texture-upload';
 import { uploadLcdDisplaysBeforeRender } from './lcd-display';
+import { compareLcdOnlyRender, createLcdOnlyRender } from './lcd-only-render';
 import { healthTopLoopFrame } from '@/os/stock-health-scroll';
 import { cameraTextProbeEnabled, captureAtHealthFrame, encodeNativeLcdPair, lcdCaptureEnabled, lcdHomeHudSample, lcdDownloadPayload, lcdDownloadRequest } from './lcd-capture';
 import { mountLiveLcdRecorder } from './live-lcd-recorder';
@@ -71,7 +72,8 @@ export type ConsoleScene={dispose:()=>void;
   unlockAudio:()=>void};
 export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MODEL_URL,{handheld=false,onLid,onMotion}:ConsoleSceneOptions={}):Promise<ConsoleScene> {
   const cameraTextProbe=cameraTextProbeEnabled(window.location);const quality=browserRenderQuality(host,handheld);const diagnostics=process.env.NODE_ENV==='development'||lcdCaptureEnabled(window.location,false);const lcdCapture=lcdCaptureEnabled(window.location,diagnostics);host.dataset.quality=quality.tier;host.dataset.handheld=String(handheld);
-  const renderer=new THREE.WebGLRenderer({antialias:quality.antialias,alpha:true,powerPreference:'high-performance'});
+  // Preserved so a frame where only the LCDs changed redraws just the displays (lcd-only-render.ts).
+  const renderer=new THREE.WebGLRenderer({antialias:quality.antialias,alpha:true,powerPreference:'high-performance',preserveDrawingBuffer:true});
   renderer.setPixelRatio(quality.pixelRatio);renderer.setClearColor(0xeae8e4,1);
   renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.0;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
@@ -170,6 +172,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   const topScreen=addDisplay('Display_Top',layout.screens.top,topMat);
   const touchScreen=addDisplay('Display_Touch',layout.screens.bottom,bottomMat);
   uploadLcdDisplaysBeforeRender(scene,renderer,[[topScreen,topTexture],[touchScreen,bottomTexture]]);
+  const lcdOnlyRender=createLcdOnlyRender(renderer,scene,camera,[topScreen,touchScreen],floor);
   const fitConsole=createConsoleFraming(model,camera);
   let surfaceDisposed=false;
   const surfaceTextures=new Set<THREE.Texture>();
@@ -306,7 +309,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     lastShutdownPaintIdentity=nativeSystem?shutdownTerminalIdentity(system,elapsedMs,reduced,contextGeneration):null;
     if(diagnostics){const close=sampleSystemHomeFolderClose(state);host.dataset.screenPaint=JSON.stringify({at:performance.now(),phase:system.phase,phaseElapsedMs:elapsedMs-system.since,bootRevealFrame:lastBootPaintFrame,homeUpdates:system.homeClock.updateCount,cursor:cursorDiagnostic(),applicationClose:system.homeApplicationTransition,closePhase:close?.controller.phase??null,closeFrame:close?.controller.folder.appliedFrame??null,entryMotion:entryMotion??null,manualEntry:manualEntry??null,appletEntry:appletEntry??null,notesClose:notesClose??null,notificationsClose:notificationsClose??null,resume:resume??null,manualClose:manualClose??null,friendsClose:friendsClose??null,webClose:webClose??null,...(cameraTextProbe?{cameraText:cameraText??null}:{}),timing:nativeSystem?null:screens.paintTiming()});}
   }
-  function paint(){updateAudio();for(const o of powerLeds){const m=o.material as THREE.MeshStandardMaterial;m.emissive.set(state.powered?0x0060ff:0x000000);m.emissiveIntensity=state.powered?2:0;m.color.set(state.powered?0x0055bb:0x151c1d);}for(const [material,intensity] of sourceIndicatorIntensity)material.emissiveIntensity=state.powered?intensity:0;paintScreens(performance.now(),true);topMat.emissiveIntensity=bottomMat.emissiveIntensity=state.powered?state.brightness*(state.powerSaving ? .85 : 1)*.97:0;writeState();}
+  function paint(){updateAudio();for(const o of powerLeds){const m=o.material as THREE.MeshStandardMaterial;m.emissive.set(state.powered?0x0060ff:0x000000);m.emissiveIntensity=state.powered?2:0;m.color.set(state.powered?0x0055bb:0x151c1d);}for(const [material,intensity] of sourceIndicatorIntensity)material.emissiveIntensity=state.powered?intensity:0;paintScreens(performance.now(),true);topMat.emissiveIntensity=bottomMat.emissiveIntensity=state.powered?state.brightness*(state.powerSaving ? .85 : 1)*.97:0;schedule.invalidate();writeState();}
   // State-driven paints (input, saves, minute, reduced-motion HUD parity)
   // reuse the cadence's HOME background sample instead of a synchronous GPU
   // readback in the event handler, and leave the cadence clock alone, so the
@@ -316,7 +319,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   function paintScreens(now:number,stateDriven=false){
     if(!stateDriven)lastScreenPaint=now;
     lastBootPaintIdentity=null;lastLaunchPaintIdentity=null;lastShutdownPaintIdentity=null;const painted=screens.paint(state,new Date(),now-start,{manualEntryObservedElapsedMs:performance.now()-start,...(stateDriven?{reuseHomeBackgroundMs:1000/quality.screenFps}:{})});
-    recordScreenPaint(now-start,painted?.nativeSystem===true,painted?.entryMotion,painted?.manualEntry,painted?.appletEntry,painted?.notesClose,painted?.notificationsClose,painted?.resume,painted?.manualClose,painted?.cameraText,painted?.friendsClose,painted?.webClose);topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;schedule.invalidate();return painted;
+    recordScreenPaint(now-start,painted?.nativeSystem===true,painted?.entryMotion,painted?.manualEntry,painted?.appletEntry,painted?.notesClose,painted?.notificationsClose,painted?.resume,painted?.manualClose,painted?.cameraText,painted?.friendsClose,painted?.webClose);topTexture.needsUpdate=true;bottomTexture.needsUpdate=true;schedule.invalidateLcd();return painted;
   }
   const soundNames=new Set<string>(['select','open','open-effect','back','home','power','touch','grab','drop','folder-open','folder-close','scroll-invalid','toolbar-select']);
   function observeFolderBanner(clock=bannerClock(),selection?:HomeBannerHostSelection){
@@ -599,7 +602,7 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
   }
   function keyup(e:KeyboardEvent){release(`key:${e.code}`);const command=heldKeys.get(e.code);heldKeys.delete(e.code);if(command)button(command,'up',`key:${e.code}`,true);}
   function blur(){nativeScreenInput.cancelHomeResume();touches.clear();pinchDistance=0;pointerCancel();releaseAll();heldKeys.clear();commit((current,now)=>releaseSystemInputs(current,now),'blur');}
-  function visibilityChanged(){if(document.hidden){homeClockSuspended=true;blur();revokeTerminalPublications();observeFolderBanner();}else{homeClockSuspended=false;void audio.unlock();commit(current=>current,'visibility');}}
+  function visibilityChanged(){if(document.hidden){homeClockSuspended=true;blur();revokeTerminalPublications();observeFolderBanner();}else{homeClockSuspended=false;schedule.invalidate();void audio.unlock();commit(current=>current,'visibility');}}
   function motionChanged(e:MediaQueryListEvent){advanceBeforeMutation(performance.now()-start);reduced=e.matches;screens.setReducedMotion(reduced);observeFolderBanner();lastHudParity=null;if(reduced){interruptIntro();angle=targetAngle;yaw=targetYaw;pitch=targetPitch;scale=targetScale;frameAnchor=anchorTarget();}paint();}
   function wheel(e:WheelEvent){e.preventDefault();interruptIntro();viewZoom=THREE.MathUtils.clamp(viewZoom-e.deltaY*.001,1,3);}
   function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;const ratio=pixelRatioForViewport(quality.tier,window.devicePixelRatio,w,h),size=renderer.getSize(new THREE.Vector2());
@@ -626,6 +629,44 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     for(const [cap,feedback] of pressed)sample.push(cap.id,feedback.motion.depth);
     return sample;
   }
+  // Frames where only the LCD textures changed redraw just the displays over
+  // the preserved frame. lcdOnlyRender.blocked() also compares a fingerprint of
+  // every other render input with the last full render, so a change that missed
+  // schedule.invalidate() still renders in full. Once per scene, after 30 such
+  // frames, the displays' screen area of one is compared with a full render; a
+  // browser or driver that does not keep every MSAA sample and depth value
+  // turns the path off. Diagnostics also compare whole frames: on request
+  // (canvas.verifyLcdOnlyRender()), and every 5 s in development.
+  const lcdOnlyStats={full:0,lcdOnly:0,notExact:0,blocked:{} as Record<string,number>,fingerprint:lcdOnlyRender.timing,selfTest:'pending' as 'pending'|'passed'|'failed',selfTestResult:null as ReturnType<typeof compareLcdOnlyRender>|null,checks:0,mismatches:0,lastCheck:null as ReturnType<typeof compareLcdOnlyRender>|null};
+  const lcdOnlyCheckWaiters:((result:ReturnType<typeof compareLcdOnlyRender>)=>void)[]=[];let lastLcdOnlyCheck=performance.now();
+  /** Returns whether only the displays were redrawn. */
+  function drawConsole(lcdOnly:boolean){
+    const block=lcdOnly&&lcdOnlyStats.selfTest!=='failed'?lcdOnlyRender.blocked():'off';
+    if(lcdOnly&&block&&block!=='off')lcdOnlyStats.blocked[block]=(lcdOnlyStats.blocked[block]??0)+1;
+    if(lcdOnly&&!block){
+      const rect=lcdOnlyStats.selfTest==='pending'&&lcdOnlyStats.lcdOnly>=30?lcdOnlyRender.screenRect():null;
+      if(rect){
+        const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera),rect);
+        lcdOnlyStats.selfTest=result.differing?'failed':'passed';lcdOnlyStats.selfTestResult=result;lcdOnlyStats.full++;
+        if(result.differing)console.warn('LCD-only redraw differs from a full render here; rendering every frame in full.',result);
+        return false;
+      }
+      if(diagnostics&&(lcdOnlyCheckWaiters.length||process.env.NODE_ENV==='development'&&performance.now()-lastLcdOnlyCheck>5000)){
+        const result=compareLcdOnlyRender(renderer,lcdOnlyRender.draw,()=>renderer.render(scene,camera));
+        lastLcdOnlyCheck=performance.now();lcdOnlyStats.checks++;lcdOnlyStats.lastCheck=result;
+        if(result.differing){lcdOnlyStats.mismatches++;console.error('LCD-only frame differs from a full render: a change that is not an LCD texture did not call schedule.invalidate().',result);}
+        for(const resolve of lcdOnlyCheckWaiters.splice(0))resolve(result);
+        lcdOnlyStats.full++;return false;
+      }
+      lcdOnlyRender.draw();lcdOnlyStats.lcdOnly++;return true;
+    }
+    if(lcdOnly)lcdOnlyStats.notExact++;
+    renderer.render(scene,camera);lcdOnlyStats.full++;return false;
+  }
+  // On the canvas, which dispose removes, so nothing outlives the scene.
+  if(diagnostics)Object.assign(renderer.domElement,{lcdOnlyStats,lcdOnlyBlendedMeshes:lcdOnlyRender.blended,verifyLcdOnlyRender:(timeoutMs=10000)=>new Promise((resolve,reject)=>{
+    lcdOnlyCheckWaiters.push(resolve);setTimeout(()=>{const index=lcdOnlyCheckWaiters.indexOf(resolve);if(index>=0){lcdOnlyCheckWaiters.splice(index,1);reject(new Error('No LCD-only frame to verify'));}},timeoutMs);
+  })});
   let projectedTargetWidth=0,projectedTargetHeight=0;
   function publishProjectedTargets(geometryMoved:boolean){
     if(!diagnostics||intro)return;
@@ -653,8 +694,10 @@ export async function createConsoleScene(host:HTMLDivElement,modelUrl=PACKED_MOD
     const sample=poseSample(),plan=schedule.plan(sample);
     if(plan.shadows)renderer.shadowMap.needsUpdate=true;
     scene.updateMatrixWorld(true);fitConsole({margin:framingMargin,bottomAnchor:frameAnchor});camera.updateProjectionMatrix();publishProjectedTargets(plan.shadows);
-    try{renderer.render(scene,camera);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
-    frame++;schedule.presented(sample);lastBootPresentedFrame=lastBootPaintFrame;
+    let lcdOnlyDrawn=false;
+    lcdOnlyRender.record=!plan.shadows;
+    try{lcdOnlyDrawn=drawConsole(plan.lcdOnly);}catch(error){nativeScreenInput.cancelHomeResume();liveLcdRecorder?.unavailable('render-error');entryPublicationRepaintPending=true;screens.revokeEntryPublications();throw error;}
+    frame++;schedule.presented(sample,lcdOnlyDrawn);lastBootPresentedFrame=lastBootPaintFrame;
     const validPublication=!document.hidden&&state.powered&&!state.system!.sleeping&&angle>12&&topScreen.visible&&touchScreen.visible&&!renderer.getContext().isContextLost();
     if(validPublication)screens.presentPublications(state,()=>performance.now()-start);
     else{entryPublicationRepaintPending=true;screens.revokePublications();}

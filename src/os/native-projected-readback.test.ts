@@ -34,7 +34,7 @@ class FakeCanvas{
 class FakeContext{
  m:M={a:1,b:0,c:0,d:1,e:0,f:0};globalAlpha=1;globalCompositeOperation='source-over';imageSmoothingEnabled=true;
  private stack:{m:M;globalAlpha:number;globalCompositeOperation:string}[]=[];
- reads=0;canvas:FakeCanvas;
+ reads=0;readArea=0;canvas:FakeCanvas;
  constructor(canvas:FakeCanvas){this.canvas=canvas;}
  save(){this.stack.push({m:this.m,globalAlpha:this.globalAlpha,globalCompositeOperation:this.globalCompositeOperation});}
  restore(){const s=this.stack.pop();if(s)Object.assign(this,s);}
@@ -47,7 +47,7 @@ class FakeContext{
  clearRect(){this.canvas.data.fill(0);}
  createImageData(w:number,h:number){return new FakeImageData(w,h);}
  getImageData(x:number,y:number,w:number,h:number){
-  this.reads++;const out=new FakeImageData(w,h),W=this.canvas.width;
+  this.reads++;this.readArea+=w*h;const out=new FakeImageData(w,h),W=this.canvas.width;
   for(let row=0;row<h;row++)for(let col=0;col<w;col++){const sx=x+col,sy=y+row;if(sx<0||sy<0||sx>=W||sy>=this.canvas.height)continue;out.data.set(this.canvas.data.subarray((sy*W+sx)*4,(sy*W+sx)*4+4),(row*w+col)*4);}
   return out;
  }
@@ -86,12 +86,14 @@ async function loadPack(file:string){
 }
 const bg=await loadPack('bg.json'),slide=await loadPack('slidebar.json');
 const renderer=()=>new NativeLayoutRenderer({'health-bg':bg.pack,'health-slidebar':slide.pack},{'health-bg':new Map(bg.textures),'health-slidebar':new Map(slide.textures)},new Map());
-function lcd(width:number,height:number){const canvas=new FakeCanvas();canvas.width=width;canvas.height=height;for(let i=0;i<canvas.data.length;i+=4){canvas.data[i]=(i/4)%251;canvas.data[i+1]=(i/4)%113;canvas.data[i+2]=97;canvas.data[i+3]=255;}return canvas;}
-function draw(layout:'Bg_U_00'|'SlideBar',options:Record<string,unknown>,shared:boolean){
- const native=renderer(),canvas=layout==='Bg_U_00'?lcd(400,240):lcd(320,240),ctx=canvas.getContext();
+function lcd(width:number,height:number,canvas=new FakeCanvas()){canvas.width=width;canvas.height=height;canvas.data=new Uint8ClampedArray(width*height*4);for(let i=0;i<canvas.data.length;i+=4){canvas.data[i]=(i/4)%251;canvas.data[i+1]=(i/4)%113;canvas.data[i+2]=97;canvas.data[i+3]=255;}return canvas;}
+// A shared draw passes the renderer and target it keeps across frames, as on
+// screen; the target is refilled with the same pattern before each draw.
+function draw(layout:'Bg_U_00'|'SlideBar',options:Record<string,unknown>,shared:boolean,native=renderer(),target?:FakeCanvas){
+ const canvas=layout==='Bg_U_00'?lcd(400,240,target):lcd(320,240,target),ctx=canvas.getContext();const reads=ctx.reads,readArea=ctx.readArea;
  const ok=native.draw(ctx as unknown as CanvasRenderingContext2D,layout==='Bg_U_00'?'health-bg':'health-slidebar',layout,{...options,...(shared?{shareProjectedReadback:true}:{})});
  assert.ok(ok,native.diagnostics.join('\n'));
- return {data:canvas.data,reads:ctx.reads};
+ return {data:canvas.data,reads:ctx.reads-reads,readArea:ctx.readArea-readArea,canvasArea:canvas.width*canvas.height};
 }
 function assertSameBytes(actual:Uint8ClampedArray,expected:Uint8ClampedArray,label:string){
  assert.equal(actual.length,expected.length,label);
@@ -100,23 +102,36 @@ function assertSameBytes(actual:Uint8ClampedArray,expected:Uint8ClampedArray,lab
 }
 
 test('Health top loop: one shared readback gives the per-pane readback bytes at every sampled frame', ()=>{
- for(const frame of [0,18,97,250,431,719]){
+ // One renderer across frames, as on screen: the first draw learns the region.
+ const shared=renderer(),target=new FakeCanvas();
+ for(const [index,frame] of [0,18,97,250,431,719].entries()){
   const options={bindings:[{name:'Bg_U_00_TopLoop',frame}],overrides:{TextBoxTitle_00:{visible:false}}};
-  const before=draw('Bg_U_00',options,false),after=draw('Bg_U_00',options,true);
+  const before=draw('Bg_U_00',options,false),after=draw('Bg_U_00',options,true,shared,target);
   assertSameBytes(after.data,before.data,`TopLoop frame ${frame}`);
   assert.ok(before.reads>=15,`per-pane path read ${before.reads} times`);
-  assert.equal(after.reads,1,`shared path read ${after.reads} times`);
+  assert.ok(after.reads<before.reads,`frame ${frame}: shared path read ${after.reads} times`);
+ }
+ // Once the loop has been seen, every frame takes exactly one readback.
+ for(const frame of [0,18,97,250,431,719]){
+  const options={bindings:[{name:'Bg_U_00_TopLoop',frame}],overrides:{TextBoxTitle_00:{visible:false}}};
+  const before=draw('Bg_U_00',options,false),after=draw('Bg_U_00',options,true,shared,target);
+  assertSameBytes(after.data,before.data,`TopLoop frame ${frame}, second pass`);
+  assert.equal(after.reads,1,`frame ${frame}: second pass read ${after.reads} times`);
  }
 });
 
-test('Health slide bar: integer and fractional thumb phases match with one readback', ()=>{
+test('Health slide bar: integer and fractional thumb phases match with one small readback', ()=>{
+ const shared=renderer(),target=new FakeCanvas();let warm=false;
  const sizes={SBBaseWndw:{size:[16,176]},SBBaseLine_00:{size:[8,152],visible:true},B_Groove_00:{size:[16,176]}};
  for(const thumbY of [0,-8,-8.25,-8.5,-31.75,-64.4375]){
   for(const selectFrame of [0,1])for(const center of [[300.5,120.25],[300,120]]){
    const options={pictureSampling:'lcd',center,bindings:[{name:'SlideBar_Select',frame:selectFrame}],overrides:{...sizes,B_Slide_00:{size:[24,22],translation:[0,thumbY,0]},N_Slide_00:{visible:true,translation:[0,thumbY,0]}}};
-   const before=draw('SlideBar',options,false),after=draw('SlideBar',options,true);
+   const before=draw('SlideBar',options,false),after=draw('SlideBar',options,true,shared,target);
    assertSameBytes(after.data,before.data,`thumb ${thumbY} select ${selectFrame} centre ${center}`);
-   assert.ok(after.reads<before.reads||before.reads<=1,`thumb ${thumbY}: ${after.reads} vs ${before.reads} reads`);
+   assert.ok(after.reads<=Math.max(1,before.reads),`thumb ${thumbY}: ${after.reads} vs ${before.reads} reads`);
+   // Once the region is learned, a draw reads only the bar's neighbourhood.
+   if(warm)assert.ok(after.readArea<=after.canvasArea/8*after.reads,`thumb ${thumbY}: read ${after.readArea} of ${after.canvasArea} pixels`);
+   warm||=before.reads>0;
   }
  }
 });

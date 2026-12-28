@@ -49,6 +49,9 @@ export function nativeTextVerticalOverhang(font:FontManifest,value:string,size:n
  for(const char of value){const glyph=font.glyphs[String(char.codePointAt(0))]??font.fallback;if(glyph?.width)bottom=Math.max(bottom,y+f(glyph.height*sy));}
  return [Math.max(0,Math.ceil(-y)),Math.max(0,Math.ceil(bottom-height))];
 }
+type DeviceRect={x:number;y:number;width:number;height:number};
+const containsRect=(outer:DeviceRect,inner:DeviceRect)=>inner.x>=outer.x&&inner.y>=outer.y&&inner.x+inner.width<=outer.x+outer.width&&inner.y+inner.height<=outer.y+outer.height;
+const unionRect=(a:DeviceRect,b:DeviceRect):DeviceRect=>{const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);return {x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,height:Math.max(a.y+a.height,b.y+b.height)-y};};
 const surface=(width:number,height:number)=>{const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;return canvas;};
 // On the opaque LCD, Add(Zero, OneMinusSourceAlpha) is D*(1-As).
 // Black source-over has the same visible RGB; retain the evaluated alpha bytes.
@@ -69,8 +72,14 @@ export class NativeLayoutRenderer {
  private projectedTarget?:HTMLCanvasElement;
  /** Context whose current draw opted in to a shared projected readback. */
  private readbackScope?:Context;
- /** CPU copy of readbackScope's pixels. Valid only until a non-projected draw. */
- private readback?:{ctx:Context;image:ImageData};
+ /** Layout key of the draw that owns readbackScope. */
+ private readbackKey='';
+ /** CPU copy of readbackScope's pixels inside `valid`. Dropped by any non-projected draw. */
+ private readback?:{ctx:Context;image:ImageData;valid?:DeviceRect};
+ /** One reusable mirror buffer per LCD target. */
+ private readbackImages=new WeakMap<Context,ImageData>();
+ /** Region each layout read last time, per target: the next draw reads it in one go. */
+ private readbackHints=new WeakMap<Context,Map<string,DeviceRect>>();
  private disposed=false;
  private parentAlpha=new WeakMap<Context,number>();
  readonly diagnostics:string[]=[];
@@ -153,9 +162,25 @@ export class NativeLayoutRenderer {
   if(width<=0||height<=0)return true;
   // Each projected pane writes back exactly the opaque bytes it computed, so
   // a mirror of the LCD stays equal to it across consecutive projected panes.
+  // Reads cover only the region the draw needs: the box this pane needs, the
+  // region already mirrored, and the region this layout used last time.
   const shared=this.readbackScope===ctx;
-  if(shared&&(this.readback?.ctx!==ctx||this.readback.image.width!==ctx.canvas.width||this.readback.image.height!==ctx.canvas.height))
-   this.readback={ctx,image:ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height)};
+  if(shared){
+   const box={x,y,width,height};
+   let image=this.readbackImages.get(ctx);
+   if(!image||image.width!==ctx.canvas.width||image.height!==ctx.canvas.height)this.readbackImages.set(ctx,image=new ImageData(ctx.canvas.width,ctx.canvas.height));
+   if(this.readback?.ctx!==ctx)this.readback={ctx,image};
+   const current=this.readback;
+   if(!current.valid||!containsRect(current.valid,box)){
+    // A region covering half the LCD costs about as much as the whole LCD and
+    // stops further misses, so read the whole LCD then.
+    const hints=this.readbackHints.get(ctx),hint=current.valid??hints?.get(this.readbackKey),grown=hint?unionRect(hint,box):box;
+    const region=grown.width*grown.height*2>=ctx.canvas.width*ctx.canvas.height?{x:0,y:0,width:ctx.canvas.width,height:ctx.canvas.height}:grown,fresh=ctx.getImageData(region.x,region.y,region.width,region.height);
+    for(let row=0;row<region.height;row++)image.data.set(fresh.data.subarray(row*region.width*4,(row+1)*region.width*4),((region.y+row)*image.width+region.x)*4);
+    current.valid=region;
+    if(hints)hints.set(this.readbackKey,region);else this.readbackHints.set(ctx,new Map([[this.readbackKey,region]]));
+   }
+  }
   const mirror=shared?this.readback!.image:undefined,target=mirror?new ImageData(width,height):ctx.getImageData(x,y,width,height);
   if(mirror)for(let row=0;row<height;row++){const from=((y+row)*mirror.width+x)*4;target.data.set(mirror.data.subarray(from,from+width*4),row*width*4);}
   for(let at=3;at<target.data.length;at+=4)if(target.data[at]!==255)return false;
@@ -374,6 +399,7 @@ export class NativeLayoutRenderer {
   const opaquePictureAlphaPanes=options.opaquePictureAlphaPanes?new Set(options.opaquePictureAlphaPanes):undefined;
   // Nested and following draws never inherit another draw's readback.
   const outerReadbackScope=this.readbackScope;this.readback=undefined;
+  const outerReadbackKey=this.readbackKey;this.readbackKey=`${packName}/${layoutName}`;
   this.readbackScope=options.shareProjectedReadback===true&&(!options.clip||wholeDevicePixelRect(options.clip,ctx.getTransform()))?ctx:undefined;
   ctx.save();
   try{
@@ -476,9 +502,9 @@ export class NativeLayoutRenderer {
    for(const root of layout.roots)visit(root,this.parentAlpha.get(ctx)??1);
    return true;
   }catch(error){this.report(`${packName}/${layoutName}: ${error instanceof Error?error.message:String(error)}`);return false;}
-  finally{this.readback=undefined;this.readbackScope=outerReadbackScope;ctx.restore();}
+  finally{this.readback=undefined;this.readbackScope=outerReadbackScope;this.readbackKey=outerReadbackKey;ctx.restore();}
  }
  get cacheBytes(){return this.bytes;}
  get cacheEntryCount(){return this.cache.size;}
- dispose(){if(this.disposed)return;this.disposed=true;this.textDiagnostic=undefined;this.readback=this.readbackScope=undefined;for(const c of this.cache.values())c.width=c.height=0;this.cache.clear();this.poses.clear();this.bytes=0;if(this.blendTarget)this.blendTarget.width=this.blendTarget.height=0;if(this.projectedTarget)this.projectedTarget.width=this.projectedTarget.height=0;for(const images of Object.values(this.textures))images.clear();}
+ dispose(){if(this.disposed)return;this.disposed=true;this.textDiagnostic=undefined;this.readback=this.readbackScope=undefined;this.readbackImages=new WeakMap();this.readbackHints=new WeakMap();for(const c of this.cache.values())c.width=c.height=0;this.cache.clear();this.poses.clear();this.bytes=0;if(this.blendTarget)this.blendTarget.width=this.blendTarget.height=0;if(this.projectedTarget)this.projectedTarget.width=this.projectedTarget.height=0;for(const images of Object.values(this.textures))images.clear();}
 }
